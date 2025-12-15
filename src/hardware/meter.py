@@ -42,7 +42,7 @@ def connect_daq():
         return None
 
 
-def clear_errors():
+def clear_errors(daq):
     err_list = []
     while True:
         err_str = daq.query("SYST:ERR?").strip()
@@ -72,7 +72,7 @@ def read_voltage(daq):      #used to have 2nd arg '101'
         value_str = daq.query(f"READ?")#daq.query(f'MEASure:VOLTage:DC? @{channel}')
         value_v = float(value_str.strip())
         value_mv = value_v * 1000
-        print(f"Voltage on Meter: {value_v:.3f} V ({value_mv:.1f} mV)")
+        print(f"Voltage on Meter: {value_v:.6f} V ({value_mv:.3f} mV)")
         return value_v
     except pyvisa.VisaIOError as e:
         print(f"Read failed on Meter: {e}")
