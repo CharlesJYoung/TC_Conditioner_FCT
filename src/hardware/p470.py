@@ -73,6 +73,16 @@ class P470Interface:
         logger.error(f"FAILED: Relay reply '{reply.strip()}' != OK")
         return False
 
+    def UNroute_to_test_output(self):
+        cmd = f"RELAYS OFF\r\n" #turns all relays off, putting output that was on test back to dut
+                        #this was primarily made for the demo
+        reply = self._send_raw(cmd)
+        if reply.strip() == "OK":
+            logger.info(f"SUCCESS: Test output relay turned off")
+            return True
+        logger.error(f"FAILED: to turn off test Relay reply '{reply.strip()}' != OK")
+        return False
+
 #   THIS WHOLE FUNCTION IS A GOOD IDEA, BUT P470 DOESNT HAVE COMMAND TO CHECK RELAY STATE
    # def get_relay_state(self) -> str:
        # """Query RELAYS state (p.26)."""

@@ -19,11 +19,20 @@ import time
 from src.hardware.p470 import P470Interface  # Class for Ethernet control (host/port from config)
 from src.hardware.meter import connect_daq, read_voltage, clear_errors  # DAQ functions (visa_str from config)
 from src.utils.config import TEST_VOLTAGE_MV  # 75 mV test value
-
+from src.hardware.dut import DUT #all the methods from dut.py
 
 def run_test_sequence():
-    """Orchestrate P470 set + DAQ read/compare for FCT validation."""
-    print("=== TC Conditioner FCT Test Sequence Started ===")
+    """Orchestrate P470 set + DAQ read/compare for instrument validation"""
+    print("======================= TC Conditioner FCT Test Sequence Started =======================\n========================================================================================")
+    print("Plan: \n"
+          "1) connect and set P470\n"
+          "2) DAQ Read/compare\n"
+          "3) error calc between P470 (Sim) and DAQ\n"
+          "4) Connect and set DUT\n"
+          "5) Read DUT and calc error, Print Pass/Fail\n"
+          "\n"
+          "\n"
+          "1)\n")
 
     # P470: Connect, configure ch1 (mV mode), set value, route to D9
     p470 = P470Interface()  # Uses P470_CONFIG['host/port'] (192.168.56.100:2000)
@@ -41,7 +50,7 @@ def run_test_sequence():
         p470.disconnect()  # Clean close
     else:
         print("P470 connect failed—skipping set")
-
+    print("\n 2) \n")
     # DAQ: Connect, clear, read, compare
     print("DAQ connecting/reading...")
     daq = connect_daq()  # Logs *IDN?
@@ -57,10 +66,11 @@ def run_test_sequence():
             seebeck_mv_per_c = 0.040  # mV/°C avg for K-type
             delta_temp_c = diff_mv / seebeck_mv_per_c
             print(
-                    f"Measured: {measured_mv:.3f} mV | Expected: {TEST_VOLTAGE_MV} mV | "
-                    f"Diff: {diff_mv:.3f} mV ({percent_diff:.2f}%) | {status}")
+                    f"Meter Measured: {measured_mv:.3f} mV | Expected: {TEST_VOLTAGE_MV} mV | \n"
+                    "\n 3) \n"
+                    f"\nDiff: {diff_mv:.3f} mV ({percent_diff:.2f}%) | {status}")
             print(
-                f"Error equivalent for Type K TC: {delta_temp_c:.2f} °C (at {seebeck_mv_per_c * 1000:.0f} µV/°C Seebeck)")
+                f"Error between Meter and P470 is equivalent for Type K TC: {delta_temp_c:.2f} °C (at {seebeck_mv_per_c * 1000:.0f} µV/°C Seebeck)")
         else:
             print("DAQ read failed—no comparison")
             clear_errors(daq)  # Post-read
@@ -68,7 +78,43 @@ def run_test_sequence():
     else:
         print("DAQ connect failed—no read")
 
-    print("=== Test Sequence Complete ===")
+    if p470.connect():  # Reconnect if needed (though it was not disconnected here—adjust if closed earlier)
+        print(f"P470 connected to application again!")
+        p470.UNroute_to_test_output()
+    else:
+        print(f"P470 failed to reconnect to app")
+
+    time.sleep(2)
+
+    dut = DUT()
+
+    print("\n 4) \n")
+
+    if dut.connect():
+        print("SUCCESS! DUT connected-configuring for test...")
+        if dut.connect():
+            voltage = dut.read_input_voltage()
+            voltageMV = voltage / 1000
+            upper_lim = TEST_VOLTAGE_MV + 0.5
+            lower_lim = TEST_VOLTAGE_MV - 0.5
+            if voltage is not None:
+                print("DUT Input voltage: {:.3f} uV".format(voltage))
+                print("raw microvolts reading is:", voltage)
+                print("mili volts is:", voltageMV)
+                print("\n 5) \n")
+                if voltageMV < upper_lim and voltageMV > lower_lim:
+                    print("THIS DUT PASSED!!"
+                          "The upper limit was", upper_lim, " and the lower limit was ", lower_lim )
+                elif voltageMV < lower_lim:
+                    print("THIS DUT FAILED!!"
+                          "The measured voltage was: ", voltageMV, "which was under ", lower_lim)
+
+            else:
+                print("Failed to read input voltage")
+    else:
+        print("Failed to connect to DUT")
+
+    print("\n ======================= Test Sequence Complete ======================= ")
 
 
 if __name__ == "__main__":
