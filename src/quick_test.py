@@ -1,9 +1,9 @@
-# src/main.py - Main Orchestrator for TC Conditioner FCT
+# src/quick_test.py - Main Orchestrator for TC Conditioner FCT
 # This script serves as the entry point, instantiating P470Interface from p470.py and using meter.py functions
 # to coordinate a test sequence: Connect P470 → Set ch1 to mV mode → Set 75mV → Route to D9 test output →
 # Connect DAQ → Clear errors → Read voltage → Compare measured vs expected → Clear errors.
 # Explanation:
-# - Imports: P470Interface class from src.hardware.p470 (no need for sys.path hack here, as main.py runs from src/ via -m).
+# - Imports: P470Interface class from src.hardware.p470 (no need for sys.path hack here, as quick_test.py runs from src/ via -m).
 #   meter.py functions (connect_daq, read_voltage, clear_errors). Config for shared TEST_VOLTAGE_MV=75.
 #   time for settle delay post-set (P470 outputs stabilize ~100ms per manual p.8 on operation).
 # - Sequence: Mirrors p470.py's __main__ test but integrates DAQ read (assumes cabling: P470 D9 pins 6/7 to DAQ @101 low/high).
@@ -13,7 +13,7 @@
 # - Assumptions: Single ch1 (@101 on DAQ); no save_settings() call (optional for non-persist); if route fails, read may be 0V.
 #   Error handling: Skips steps on connect fails, but sequences forward.
 # - Future: Threading for concurrent set/read, logging to src/logs/, or args for ch/mv.
-# Type by hand into src/main.py, save, test—paste output for diffs/tweaks (e.g., if read=0, check ROUT:SCAN? @101 on DAQ).
+# Type by hand into src/quick_test.py, save, test—paste output for diffs/tweaks (e.g., if read=0, check ROUT:SCAN? @101 on DAQ).
 
 import time
 from src.hardware.p470 import P470Interface  # Class for Ethernet control (host/port from config)
