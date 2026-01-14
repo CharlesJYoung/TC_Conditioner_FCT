@@ -1,3 +1,14 @@
+Quick note: 
+## Development Environment
+
+- Python venv: tc_env
+- Required fix: QT_QPA_PLATFORM_PLUGIN_PATH is set in main_window.py
+- OS: Windows
+
+If PySide6 fails to launch, verify interpreter is tc_env.
+
+
+
 # Introduction 
 TODO: Give a short introduction of your project. Let this section explain the objectives or the motivation behind this project. 
 
