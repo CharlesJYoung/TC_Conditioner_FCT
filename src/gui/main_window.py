@@ -1,0 +1,198 @@
+# src/gui/main_window.py
+
+import os
+import sys
+import re
+from PySide6.QtWidgets import (
+    QApplication,
+    QMainWindow,
+    QWidget,
+    QVBoxLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMessageBox,
+    QStackedWidget,
+    QPushButton,
+    QScrollArea,
+    QTextEdit,
+    QToolButton# For multi-line setup text
+)
+from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QIcon
+
+# Hard-coded plugin path (your working fix - keep it)
+os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = (
+    r"C:\Users\youngc\OneDrive - Illinois Tool Works, Inc\Desktop"
+    r"\TC_Conditioner_FCT\tc_env\Lib\site-packages\PySide6\plugins\platforms"
+)
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("FCT Test Suite")
+        self.setGeometry(100, 100, 600, 400)  # Adjustable size
+
+        # Stacked widget to manage multiple screens
+        self.stacked = QStackedWidget()
+        self.setCentralWidget(self.stacked)
+
+        # Screen 1: Product Selection
+        screen1 = QWidget()
+        layout1 = QVBoxLayout(screen1)
+        layout1.setContentsMargins(20, 20, 20, 20)
+        title1 = QLabel("Hello! What would you like to test today?")
+        title1.setAlignment(Qt.AlignCenter)
+        title1.setStyleSheet("font-size: 20px; font-weight: bold;")
+        layout1.addWidget(title1)
+
+        # Horizontal layout for product buttons (add more here later)
+        products_layout = QHBoxLayout()
+        products_layout.setAlignment(Qt.AlignCenter)
+        layout1.addLayout(products_layout)
+
+        # Example product button (with image icon)
+        # Assume image in 'resources/tempcond.png' - replace with your file path
+        tempcond_btn = QToolButton()
+        tempcond_btn.setIcon(QIcon("resources/tempcond.png"))
+        tempcond_btn.setIconSize(QSize(180, 180))  # Larger looks better with text below
+        tempcond_btn.setText("Temperature Conditioner")
+        tempcond_btn.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)  # ← Magic line: text centered below icon
+        tempcond_btn.setStyleSheet("""
+            QToolButton {
+                border: 1px solid #a0a0a0;
+                border-radius: 4px;
+                background-color: #f8f8f8;
+                padding: 4px;
+                font-size: 16px;
+            }
+            QToolButton:hover {
+                background-color: #e0e0e0;
+            }
+            QToolButton:pressed {
+                background-color: #d0d0d0;
+            }
+            QToolButton::icon {
+                padding-bottom: 50px;   
+            }
+            QToolButton::text {
+                padding-top: 0px;
+            }
+        """)
+        tempcond_btn.clicked.connect(lambda: self.stacked.setCurrentIndex(1))
+        products_layout.addWidget(tempcond_btn)
+
+        """ tempcond_btn = QPushButton()
+        tempcond_btn.setIcon(QIcon("resources/tempcond.png"))  # Load image as icon
+        tempcond_btn.setIconSize(QSize(150, 150))  # Adjust size
+        tempcond_btn.setText("TempCond")  # Text below icon
+        tempcond_btn.setStyleSheet("font-size: 16px; padding: 10px;")
+        tempcond_btn.clicked.connect(lambda: self.stacked.setCurrentIndex(1))  # To screen 2
+        products_layout.addWidget(tempcond_btn) """
+
+        # Add more products like this:
+        # another_btn = QPushButton()
+        # another_btn.setIcon(QIcon("resources/another_product.png"))
+        # ... etc.
+
+        self.stacked.addWidget(screen1)
+
+        # Screen 2: Preliminary Setup Instructions
+        screen2 = QWidget()
+        layout2 = QVBoxLayout(screen2)
+        layout2.setContentsMargins(20, 20, 20, 20)
+        title2 = QLabel("Preliminary Setup Instructions")
+        title2.setAlignment(Qt.AlignCenter)
+        title2.setStyleSheet("font-size: 18px; font-weight: bold;")
+        layout2.addWidget(title2)
+
+        # Scrollable text area for long instructions
+        instructions_text = QTextEdit()
+        instructions_text.setReadOnly(True)
+        instructions_text.setStyleSheet("font-size: 17px;")
+        instructions_text.setText(
+            "1. Connect the Mini Thermocouple Connector block to the DUT. \n"
+            "\n"
+            "2. Power On the Blue P470 box by connecting the Power Cable. \n"
+            "\n"
+            "3. Ensure the P470 and DUT are now connected via the cable in step 1. \n"
+            "\n"
+            "4. Power on the Keysight DAQ970A, ensure it is connected. \n"
+            "\n"
+            "5. Once everything is connected and Powered on, press 'Next' below, \n"
+            " Scan the Serial Number of the DUT, and press 'Start Test' "
+        )  # Customize based on your PDFs/schematics
+        scroll_area = QScrollArea()
+        scroll_area.setWidget(instructions_text)
+        scroll_area.setWidgetResizable(True)
+        layout2.addWidget(scroll_area)
+
+        # Next button
+        next_btn = QPushButton("Next")
+        next_btn.setStyleSheet("font-size: 16px; padding: 10px;")
+        next_btn.clicked.connect(lambda: self.stacked.setCurrentIndex(2))  # To screen 3
+        layout2.addWidget(next_btn, alignment=Qt.AlignCenter)
+
+        self.stacked.addWidget(screen2)
+
+        # Screen 3: Serial Input + Start (your existing code)
+        screen3 = QWidget()
+        layout3 = QVBoxLayout(screen3)
+        layout3.setContentsMargins(20, 20, 20, 20)
+        layout3.setSpacing(15)
+
+        title3 = QLabel("Enter Device Serial Number")
+        title3.setAlignment(Qt.AlignCenter)
+        title3.setStyleSheet("font-size: 26px; font-weight: bold;")
+        layout3.addWidget(title3)
+
+        self.serial_input = QLineEdit()
+        self.serial_input.setPlaceholderText("e.g. 12345678_A")
+        self.serial_input.setMaxLength(10)
+        self.serial_input.setStyleSheet("font-size: 18px; padding: 6px;")
+        layout3.addWidget(self.serial_input)
+
+        # Start button (replaces returnPressed for explicit action)
+        start_btn = QPushButton("Start Test")
+        start_btn.setStyleSheet("font-size: 23px; font-weight: bold; padding: 10px;")
+        start_btn.clicked.connect(self.validate_and_start)
+        layout3.addWidget(start_btn)
+
+        self.status_label = QLabel("")
+        self.status_label.setAlignment(Qt.AlignCenter)
+        self.status_label.setStyleSheet("font-size: 14px; color: gray;")
+        layout3.addWidget(self.status_label)
+
+        self.stacked.addWidget(screen3)
+
+    def validate_and_start(self):
+        serial = self.serial_input.text().strip().upper()
+        if not serial:
+            self.status_label.setText("Please enter a serial number")
+            self.status_label.setStyleSheet("font-size: 22px; font-weight: bold; color: orange;")
+            return
+
+        pattern = r'^\d{8}_[A-Z]$'
+        if re.match(pattern, serial):
+            self.status_label.setText(f"Valid: {serial}")
+            self.status_label.setStyleSheet("font-size:22px; color: green; font-weight: bold;")
+            QMessageBox.information(self, "Success", f"Serial accepted:\n{serial}")
+            # → Hardware/test call here (placeholder)
+            print(f"Starting test for {serial}...")  # Replace with import/call to tempcond_main.py
+            # e.g., from src.tempcond_main import run_test; run_test(serial)
+        else:
+            self.status_label.setText("Invalid format — use 8 digits _ LETTER (e.g. 12345678_A)")
+            self.status_label.setStyleSheet("font-size: 22px; font-weight: bold; color: red;")
+            QMessageBox.warning(self, "Invalid Serial", "Format must be 12345678_A")
+
+        # Optional: clear field
+        # self.serial_input.clear()
+        # self.serial_input.setFocus()
+
+
+if __name__ == "__main__":
+    app = QApplication(sys.argv)
+    window = MainWindow()
+    window.show()
+    sys.exit(app.exec())
