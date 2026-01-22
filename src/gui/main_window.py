@@ -32,7 +32,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("FCT Test Suite")
-        self.setGeometry(100, 100, 600, 400)  # Adjustable size
+        self.setGeometry(100, 100, 600, 500)  # Adjustable size
 
         # Stacked widget to manage multiple screens
         self.stacked = QStackedWidget()
@@ -116,12 +116,16 @@ class MainWindow(QMainWindow):
             "\n"
             "2. Power On the Blue P470 box by connecting the Power Cable. \n"
             "\n"
-            "3. Ensure the P470 and DUT are now connected via the cable in step 1. \n"
+            "3. Ensure the P470 and DUT are now connected via both ends of \n" 
+            "   the cable in step 1. \n"
             "\n"
             "4. Power on the Keysight DAQ970A, ensure it is connected. \n"
             "\n"
-            "5. Once everything is connected and Powered on, press 'Next' below, \n"
-            " Scan the Serial Number of the DUT, and press 'Start Test' "
+            "5. Check Network cables are fully seated on both ends to the swith and \n"
+            "    each of the following: Test PC, DUT, P470, Keysight DAQ970A. \n"
+            "\n"
+            "6. Once everything is connected and Powered on, press 'Next' below, \n"
+            "   Scan the Serial Number of the DUT, and press 'Start Test' "
         )  # Customize based on your PDFs/schematics
         scroll_area = QScrollArea()
         scroll_area.setWidget(instructions_text)
@@ -166,6 +170,24 @@ class MainWindow(QMainWindow):
 
         self.stacked.addWidget(screen3)
 
+        #
+        # Progress log area (scrollable, read-only)
+        self.progress_log = QTextEdit()
+        self.progress_log.setReadOnly(True)
+        self.progress_log.setStyleSheet("""
+            font-size: 16px;
+            background-color: #f8f8f8;
+            border: 1px solid #c0c0c0;
+            padding: 8px;
+        """)
+        self.progress_log.setMinimumHeight(180)  # Adjust as needed
+        scroll_log = QScrollArea()
+        scroll_log.setWidget(self.progress_log)
+        scroll_log.setWidgetResizable(True)
+        scroll_log.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        layout3.addWidget(scroll_log)
+        #
+        """
     def validate_and_start(self):
         serial = self.serial_input.text().strip().upper()
         if not serial:
@@ -185,11 +207,51 @@ class MainWindow(QMainWindow):
             self.status_label.setText("Invalid format — use 8 digits _ LETTER (e.g. 12345678_A)")
             self.status_label.setStyleSheet("font-size: 22px; font-weight: bold; color: red;")
             QMessageBox.warning(self, "Invalid Serial", "Format must be 12345678_A")
+"""
 
+    def validate_and_start(self):
+        serial = self.serial_input.text().strip().upper()
+        if not serial:
+            self.status_label.setText("Please enter a serial number")
+            self.status_label.setStyleSheet("font-size: 22px; font-weight: bold; color: orange;")
+            return
+
+        pattern = r'^\d{8}_[A-Z]$'
+        if re.match(pattern, serial):
+            self.status_label.setText(f"Valid: {serial}")
+            self.status_label.setStyleSheet("font-size:22px; color: green; font-weight: bold;")
+            QMessageBox.information(self, "Success", f"Serial accepted:\n{serial}")
+
+            # Clear previous log (optional - comment out if you want history across tests)
+            self.progress_log.clear()
+
+            # Log start message
+            self.log_message(f"Beginning test on SN {serial}...", color="darkgreen")
+
+            # Placeholder for next step (replace with real IP later)
+            dut_ip = "192.168.56.10"  # ← Use your actual default IP here, or pull from config
+            self.log_message(f"Attempting to connect to DUT at IP address {dut_ip}...", color="blue")
+
+            # → Future: call your main test function here
+            # e.g., from src.main import run_test; run_test(serial, log_callback=self.log_message)
+            print(f"Starting test for {serial}...")  # Keep temporarily for debugging
+
+        else:
+            self.status_label.setText("Invalid format — use 8 digits _ LETTER (e.g. 12345678_A)")
+            self.status_label.setStyleSheet("font-size: 22px; font-weight: bold; color: red;")
+            QMessageBox.warning(self, "Invalid Serial", "Format must be 12345678_A")
         # Optional: clear field
         # self.serial_input.clear()
         # self.serial_input.setFocus()
 
+    #
+    def log_message(self, message, color="black"):
+        """Append a colored message to the progress log and auto-scroll"""
+        html = f'<span style="color:{color};">{message}</span><br>'
+        self.progress_log.append(html)
+        # Auto-scroll to bottom
+        self.progress_log.verticalScrollBar().setValue(self.progress_log.verticalScrollBar().maximum())
+    #
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
