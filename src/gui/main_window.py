@@ -18,15 +18,36 @@ from PySide6.QtWidgets import (
     QTextEdit,
     QToolButton# For multi-line setup text
 )
-from PySide6.QtCore import Qt
-from PySide6.QtCore import QSize
+from PySide6.QtCore import (
+    Qt,
+    QSize,
+    QThread,
+    Signal,
+)
 from PySide6.QtGui import QIcon
+from src.tempcond_main import run_test_sequence
 
 # Hard-coded plugin path (your working fix - keep it)
 os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = (
     r"C:\Users\youngc\OneDrive - Illinois Tool Works, Inc\Desktop"
     r"\TC_Conditioner_FCT\tc_env\Lib\site-packages\PySide6\plugins\platforms"
 )
+
+class Worker(QThread):
+    log_signal = Signal(str, str)  # Signal: (message, color) for GUI-safe logging
+
+    def __init__(self, serial, parent=None):
+        super().__init__(parent)                    #first attempt to pass parent to QThread base class and fix type error
+        self.serial = serial
+
+    def run(self):
+        # Run the test, passing a callback that emits the signal
+        def callback(message):
+            self.log_signal.emit(message, "black")  # Default color; enhance later
+
+        self.log_signal.emit(f"Beginning test on SN {self.serial}...", "darkgreen")
+        run_test_sequence(log_callback=callback)
+        self.log_signal.emit("Test Sequence Complete", "darkblue")
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -216,33 +237,30 @@ class MainWindow(QMainWindow):
             self.status_label.setStyleSheet("font-size: 22px; font-weight: bold; color: orange;")
             return
 
-        pattern = r'^\d{8}_[A-Z]$'
+        pattern = r'^\d{8}_[A-Z]$'  # noqa: W605  # Silences warning
+
         if re.match(pattern, serial):
             self.status_label.setText(f"Valid: {serial}")
             self.status_label.setStyleSheet("font-size:22px; color: green; font-weight: bold;")
             QMessageBox.information(self, "Success", f"Serial accepted:\n{serial}")
 
-            # Clear previous log (optional - comment out if you want history across tests)
-            self.progress_log.clear()
+            self.progress_log.clear()  # Clear old log
 
-            # Log start message
-            self.log_message(f"Beginning test on SN {serial}...", color="darkgreen")
+            # Disable Start button to prevent re-clicks
+            start_btn = self.sender()  # The clicked button
+            start_btn.setEnabled(False)
+            self.serial_input.setEnabled(False)
 
-            # Placeholder for next step (replace with real IP later)
-            dut_ip = "192.168.56.10"  # ← Use your actual default IP here, or pull from config
-            self.log_message(f"Attempting to connect to DUT at IP address {dut_ip}...", color="blue")
-
-            # → Future: call your main test function here
-            # e.g., from src.main import run_test; run_test(serial, log_callback=self.log_message)
-            print(f"Starting test for {serial}...")  # Keep temporarily for debugging
+            # Start thread
+            self.worker = Worker(serial, parent=self)
+            self.worker.log_signal.connect(self.log_message)  # Real-time log updates
+            self.worker.finished.connect(lambda: start_btn.setEnabled(True))  # Re-enable on finish
+            self.worker.start()
 
         else:
             self.status_label.setText("Invalid format — use 8 digits _ LETTER (e.g. 12345678_A)")
             self.status_label.setStyleSheet("font-size: 22px; font-weight: bold; color: red;")
             QMessageBox.warning(self, "Invalid Serial", "Format must be 12345678_A")
-        # Optional: clear field
-        # self.serial_input.clear()
-        # self.serial_input.setFocus()
 
     #
     def log_message(self, message, color="black"):

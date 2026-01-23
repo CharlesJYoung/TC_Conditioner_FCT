@@ -56,7 +56,7 @@ def clear_errors(daq):
     return err_list  # Or return None if not needed
 
 
-"""  #first attempt at this function below...poor logic flow and execution, result: only one error cleared, and no logging
+"""  #first attempt at this function below...poor logic flow and execution, result: only one error cleared, and no logfile
 def clear_errors():
     err_chk = daq.query(f"SYST:ERR?")
     err_list = []
