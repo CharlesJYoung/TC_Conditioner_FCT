@@ -26,19 +26,36 @@ from src.logfile.setup import TestLogger
 # src/tempcond_main.py
 # ... (your existing imports unchanged)
 
-def run_test_sequence(serial_number,log_callback=None):
+def run_test_sequence(serial_number, log_callback=None):
     """
     Orchestrate P470 set + DAQ read/compare for instrument validation.
     Optional log_callback: callable that accepts (message: str) for GUI logging.
     """
 
     test_logger = TestLogger(serial_number)
-    test_logger.log(
+
+    # NEW: helper to enforce consistent CSV logging everywhere
+    def log_step(*, event, step, result="", message="",
+                 measured="", expected="", tolerance="", units=""):
+        test_logger.log(
+            event=event,
+            step=step,
+            measured=measured,
+            expected=expected,
+            tolerance=tolerance,
+            units=units,
+            result=result,
+            message=message
+        )
+
+    # NEW: assume PASS unless a failure is recorded
+    overall_result = "PASS"
+
+    log_step(
         event="INFO",
         step="TEST_START",
         message="Test sequence started"
     )
-
 
     def log(msg):
         print(msg)  # Always keep console output
@@ -48,7 +65,7 @@ def run_test_sequence(serial_number,log_callback=None):
     log("==== TC Conditioner FCT Test Sequence Started ====")
     log("=========================================")
     log("Plan:")
-    log(   "1) connect and set P470\n")
+    log("1) connect and set P470\n")
     log("2) DAQ Read/compare\n")
     log("3) error calc between P470 (Sim) and DAQ\n")
     log("4) Connect and set DUT\n")
@@ -66,13 +83,25 @@ def run_test_sequence(serial_number,log_callback=None):
             p470.route_to_test_output(ch)):
             log(f"P470 ch{ch} set/routed—Settling 1s...")
             time.sleep(1)
+
+            log_step(  # NEW: record successful simulator setup
+                event="INFO",
+                step="P470_CONFIG",
+                message="P470 configured and routed successfully"
+            )
         else:
             log("P470 config failed—skipping to DAQ read (may read 0V)")
-        # Optional save_settings() here if desired
-
+            overall_result = "FAIL"  # NEW
+            log_step(
+                event="ERROR",
+                step="P470_CONFIG",
+                result="FAIL",
+                message="Failed during P470 configuration"
+            )
     else:
         log("P470 connect failed—skipping set")
-        test_logger.log(
+        overall_result = "FAIL"  # NEW
+        log_step(
             event="ERROR",
             step="P470_CONNECT",
             result="FAIL",
@@ -92,6 +121,10 @@ def run_test_sequence(serial_number,log_callback=None):
             percent_diff = (diff_mv / TEST_VOLTAGE_MV * 100) if TEST_VOLTAGE_MV != 0 else 0
             tolerance = 1.0
             status = "PASS" if diff_mv < tolerance else "FAIL"
+
+            if status == "FAIL":
+                overall_result = "FAIL"  # NEW
+
             seebeck_mv_per_c = 0.040
             delta_temp_c = diff_mv / seebeck_mv_per_c
 
@@ -99,13 +132,32 @@ def run_test_sequence(serial_number,log_callback=None):
                 f"\nDiff: {diff_mv:.3f} mV ({percent_diff:.2f}%) | {status}")
             log(f"Error between Meter and P470 is equivalent for Type K TC: "
                 f"{delta_temp_c:.2f} °C (at {seebeck_mv_per_c * 1000:.0f} µV/°C Seebeck)")
+
+            log_step(  # NEW: record measurement result
+                event="MEASURE",
+                step="DAQ_READ",
+                measured=f"{measured_mv:.3f}",
+                expected=f"{TEST_VOLTAGE_MV}",
+                tolerance=f"{tolerance}",
+                units="mV",
+                result=status,
+                message=f"Diff={diff_mv:.3f} mV ({percent_diff:.2f}%)"
+            )
         else:
             log("DAQ read failed—no comparison")
+            overall_result = "FAIL"  # NEW
+            log_step(
+                event="ERROR",
+                step="DAQ_READ",
+                result="FAIL",
+                message="DAQ read returned None"
+            )
         clear_errors(daq)
         daq.close()
     else:
         log("DAQ connect failed—no read")
-        test_logger.log(
+        overall_result = "FAIL"  # NEW
+        log_step(
             event="ERROR",
             step="DAQ_CONNECT",
             result="FAIL",
@@ -138,15 +190,42 @@ def run_test_sequence(serial_number,log_callback=None):
             log("\n 5) \n")
             if lower_lim < voltageMV < upper_lim:
                 log(f"THIS DUT PASSED!! The upper limit was {upper_lim} and the lower limit was {lower_lim}")
-            elif voltageMV < lower_lim:
-                log(f"THIS DUT FAILED!! The measured voltage was: {voltageMV} which was under {lower_lim}")
+                log_step(
+                    event="MEASURE",
+                    step="DUT_READ",
+                    measured=f"{voltageMV:.3f}",
+                    expected=f"{TEST_VOLTAGE_MV}",
+                    tolerance="±0.5",
+                    units="mV",
+                    result="PASS",
+                    message="DUT within limits"
+                )
             else:
-                log("Failed to read input voltage")
+                overall_result = "FAIL"  # NEW
+                log(f"THIS DUT FAILED!! The measured voltage was: {voltageMV}")
+                log_step(
+                    event="MEASURE",
+                    step="DUT_READ",
+                    measured=f"{voltageMV:.3f}",
+                    expected=f"{TEST_VOLTAGE_MV}",
+                    tolerance="±0.5",
+                    units="mV",
+                    result="FAIL",
+                    message="DUT out of limits"
+                )
         else:
+            overall_result = "FAIL"  # NEW
             log("Failed to read input voltage")
+            log_step(
+                event="ERROR",
+                step="DUT_READ",
+                result="FAIL",
+                message="DUT voltage read returned None"
+            )
     else:
         log("Failed to connect to DUT")
-        test_logger.log(
+        overall_result = "FAIL"  # NEW
+        log_step(
             event="ERROR",
             step="DUT_CONNECT",
             result="FAIL",
@@ -155,11 +234,13 @@ def run_test_sequence(serial_number,log_callback=None):
 
     log("\n ======== Test Sequence Complete ======== ")
 
-    test_logger.log(
+    log_step(  # NEW: final summary row
         event="INFO",
         step="TEST_END",
+        result=overall_result,
         message="Test sequence complete"
     )
+
     test_logger.close()
 
 
