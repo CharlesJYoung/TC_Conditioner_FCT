@@ -20,15 +20,26 @@ from src.hardware.p470 import P470Interface  # Class for Ethernet control (host/
 from src.hardware.meter import connect_daq, read_voltage, clear_errors  # DAQ functions (visa_str from config)
 from src.utils.config import TEST_VOLTAGE_MV  # 75 mV test value
 from src.hardware.dut import DUT #all the methods from dut.py
+from src.logfile.setup import TestLogger
+
 
 # src/tempcond_main.py
 # ... (your existing imports unchanged)
 
-def run_test_sequence(log_callback=None):
+def run_test_sequence(serial_number,log_callback=None):
     """
     Orchestrate P470 set + DAQ read/compare for instrument validation.
     Optional log_callback: callable that accepts (message: str) for GUI logging.
     """
+
+    test_logger = TestLogger(serial_number)
+    test_logger.log(
+        event="INFO",
+        step="TEST_START",
+        message="Test sequence started"
+    )
+
+
     def log(msg):
         print(msg)  # Always keep console output
         if log_callback:
@@ -61,6 +72,12 @@ def run_test_sequence(log_callback=None):
 
     else:
         log("P470 connect failed—skipping set")
+        test_logger.log(
+            event="ERROR",
+            step="P470_CONNECT",
+            result="FAIL",
+            message="Failed to connect to P470"
+        )
 
     log("\n 2) \n")
     log("DAQ connecting/reading...")
@@ -88,6 +105,12 @@ def run_test_sequence(log_callback=None):
         daq.close()
     else:
         log("DAQ connect failed—no read")
+        test_logger.log(
+            event="ERROR",
+            step="DAQ_CONNECT",
+            result="FAIL",
+            message="Failed to connect to DAQ"
+        )
 
     # Reconnect P470 if needed for DUT phase
     if p470.connect():
@@ -123,8 +146,22 @@ def run_test_sequence(log_callback=None):
             log("Failed to read input voltage")
     else:
         log("Failed to connect to DUT")
+        test_logger.log(
+            event="ERROR",
+            step="DUT_CONNECT",
+            result="FAIL",
+            message="Failed to connect to DUT"
+        )
 
     log("\n ======== Test Sequence Complete ======== ")
+
+    test_logger.log(
+        event="INFO",
+        step="TEST_END",
+        message="Test sequence complete"
+    )
+    test_logger.close()
+
 
 if __name__ == "__main__":
     run_test_sequence()  # Standalone: uses print only

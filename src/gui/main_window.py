@@ -46,7 +46,7 @@ class Worker(QThread):
             self.log_signal.emit(message, "black")  # Default color; enhance later
 
         self.log_signal.emit(f"Beginning test on SN {self.serial}...", "darkgreen")
-        run_test_sequence(log_callback=callback)
+        run_test_sequence(self.serial, log_callback=callback)
         self.log_signal.emit("Test Sequence Complete", "darkblue")
 
 class MainWindow(QMainWindow):
