@@ -21,7 +21,10 @@ from src.hardware.meter import connect_daq, read_voltage, clear_errors  # DAQ fu
 from src.utils.config import TEST_VOLTAGE_MV  # 75 mV test value
 from src.hardware.dut import DUT #all the methods from dut.py
 from src.logfile.setup import TestLogger
-
+from tests.definitions import (
+    P470_OUTPUT_MV_TEST,
+    DUT_INPUT_MV_TEST
+)
 
 # src/tempcond_main.py
 # ... (your existing imports unchanged)
@@ -77,9 +80,9 @@ def run_test_sequence(serial_number, log_callback=None):
     ch = 1
 
     if p470.connect():  # This is your "successful connection" check
-        log(f"P470 connected—Configuring ch{ch} for {TEST_VOLTAGE_MV} mV test...")
+        log(f"P470 connected—Configuring ch{ch} for {P470_OUTPUT_MV_TEST['expected_mv']} mV test...")
         if (p470.set_channel_type_mv(ch) and
-            p470.set_channel_value(ch, TEST_VOLTAGE_MV) and
+            p470.set_channel_value(ch, P470_OUTPUT_MV_TEST["expected_mv"]) and
             p470.route_to_test_output(ch)):
             log(f"P470 ch{ch} set/routed—Settling 1s...")
             time.sleep(1)
@@ -117,9 +120,11 @@ def run_test_sequence(serial_number, log_callback=None):
         measured_v = read_voltage(daq)
         if measured_v is not None:
             measured_mv = measured_v * 1000
-            diff_mv = abs(TEST_VOLTAGE_MV - measured_mv)
-            percent_diff = (diff_mv / TEST_VOLTAGE_MV * 100) if TEST_VOLTAGE_MV != 0 else 0
-            tolerance = 1.0
+            expected_mv = P470_OUTPUT_MV_TEST["expected_mv"]
+            tolerance = P470_OUTPUT_MV_TEST["tolerance_mv"]
+
+            diff_mv = abs(expected_mv - measured_mv)
+            percent_diff = (diff_mv / expected_mv * 100) if expected_mv != 0 else 0
             status = "PASS" if diff_mv < tolerance else "FAIL"
 
             if status == "FAIL":
@@ -133,16 +138,17 @@ def run_test_sequence(serial_number, log_callback=None):
             log(f"Error between Meter and P470 is equivalent for Type K TC: "
                 f"{delta_temp_c:.2f} °C (at {seebeck_mv_per_c * 1000:.0f} µV/°C Seebeck)")
 
-            log_step(  # NEW: record measurement result
+            log_step(
                 event="MEASURE",
                 step="DAQ_READ",
                 measured=f"{measured_mv:.3f}",
-                expected=f"{TEST_VOLTAGE_MV}",
+                expected=f"{expected_mv}",
                 tolerance=f"{tolerance}",
-                units="mV",
+                units=P470_OUTPUT_MV_TEST["units"],
                 result=status,
                 message=f"Diff={diff_mv:.3f} mV ({percent_diff:.2f}%)"
             )
+
         else:
             log("DAQ read failed—no comparison")
             overall_result = "FAIL"  # NEW
@@ -180,8 +186,11 @@ def run_test_sequence(serial_number, log_callback=None):
         voltage = dut.read_input_voltage()
         if voltage is not None:
             voltageMV = voltage / 1000
-            upper_lim = TEST_VOLTAGE_MV + 0.5
-            lower_lim = TEST_VOLTAGE_MV - 0.5
+            expected_mv = DUT_INPUT_MV_TEST["expected_mv"]
+            tolerance = DUT_INPUT_MV_TEST["tolerance_mv"]
+
+            upper_lim = expected_mv + tolerance
+            lower_lim = expected_mv - tolerance
 
             log("DUT Input voltage: {:.3f} uV".format(voltage))
             log("raw microvolts reading is: " + str(voltage))
@@ -194,12 +203,13 @@ def run_test_sequence(serial_number, log_callback=None):
                     event="MEASURE",
                     step="DUT_READ",
                     measured=f"{voltageMV:.3f}",
-                    expected=f"{TEST_VOLTAGE_MV}",
-                    tolerance="±0.5",
-                    units="mV",
+                    expected=f"{expected_mv}",
+                    tolerance=f"±{tolerance}",
+                    units=DUT_INPUT_MV_TEST["units"],
                     result="PASS",
                     message="DUT within limits"
                 )
+
             else:
                 overall_result = "FAIL"  # NEW
                 log(f"THIS DUT FAILED!! The measured voltage was: {voltageMV}")
@@ -207,9 +217,9 @@ def run_test_sequence(serial_number, log_callback=None):
                     event="MEASURE",
                     step="DUT_READ",
                     measured=f"{voltageMV:.3f}",
-                    expected=f"{TEST_VOLTAGE_MV}",
-                    tolerance="±0.5",
-                    units="mV",
+                    expected=f"{expected_mv}",
+                    tolerance=f"±{tolerance}",
+                    units=DUT_INPUT_MV_TEST["units"],
                     result="FAIL",
                     message="DUT out of limits"
                 )
