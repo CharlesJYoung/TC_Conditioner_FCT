@@ -208,27 +208,6 @@ class MainWindow(QMainWindow):
         scroll_log.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         layout3.addWidget(scroll_log)
         #
-        """
-    def validate_and_start(self):
-        serial = self.serial_input.text().strip().upper()
-        if not serial:
-            self.status_label.setText("Please enter a serial number")
-            self.status_label.setStyleSheet("font-size: 22px; font-weight: bold; color: orange;")
-            return
-
-        pattern = r'^\d{8}_[A-Z]$'
-        if re.match(pattern, serial):
-            self.status_label.setText(f"Valid: {serial}")
-            self.status_label.setStyleSheet("font-size:22px; color: green; font-weight: bold;")
-            QMessageBox.information(self, "Success", f"Serial accepted:\n{serial}")
-            # → Hardware/test call here (placeholder)
-            print(f"Starting test for {serial}...")  # Replace with import/call to tempcond_main.py
-            # e.g., from src.tempcond_main import run_test; run_test(serial)
-        else:
-            self.status_label.setText("Invalid format — use 8 digits _ LETTER (e.g. 12345678_A)")
-            self.status_label.setStyleSheet("font-size: 22px; font-weight: bold; color: red;")
-            QMessageBox.warning(self, "Invalid Serial", "Format must be 12345678_A")
-"""
 
     def validate_and_start(self):
         serial = self.serial_input.text().strip().upper()

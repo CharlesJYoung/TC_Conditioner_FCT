@@ -119,11 +119,11 @@ def run_test_sequence(serial_number, log_callback=None):
         clear_errors(daq)
         measured_v = read_voltage(daq)
         if measured_v is not None:
-            measured_mv = measured_v * 1000
+            daq_measured_mv = measured_v * 1000
             expected_mv = P470_OUTPUT_MV_TEST["expected_mv"]
             tolerance = P470_OUTPUT_MV_TEST["tolerance_mv"]
 
-            diff_mv = abs(expected_mv - measured_mv)
+            diff_mv = abs(expected_mv - daq_measured_mv)
             percent_diff = (diff_mv / expected_mv * 100) if expected_mv != 0 else 0
             status = "PASS" if diff_mv < tolerance else "FAIL"
 
@@ -133,15 +133,17 @@ def run_test_sequence(serial_number, log_callback=None):
             seebeck_mv_per_c = 0.040
             delta_temp_c = diff_mv / seebeck_mv_per_c
 
-            log(f"Meter Measured: {measured_mv:.3f} mV | Expected: {TEST_VOLTAGE_MV} mV | "
+            log(f"Meter Measured: {daq_measured_mv:.3f} mV | Expected: {TEST_VOLTAGE_MV} mV | "
                 f"\nDiff: {diff_mv:.3f} mV ({percent_diff:.2f}%) | {status}")
             log(f"Error between Meter and P470 is equivalent for Type K TC: "
                 f"{delta_temp_c:.2f} °C (at {seebeck_mv_per_c * 1000:.0f} µV/°C Seebeck)")
 
+            log(f"DAQ Measured Voltage: {daq_measured_mv:.3f} mV")  # NEW: clear DAQ ground truth print
+
             log_step(
                 event="MEASURE",
                 step="DAQ_READ",
-                measured=f"{measured_mv:.3f}",
+                measured=f"{daq_measured_mv:.3f}",
                 expected=f"{expected_mv}",
                 tolerance=f"{tolerance}",
                 units=P470_OUTPUT_MV_TEST["units"],
@@ -183,26 +185,25 @@ def run_test_sequence(serial_number, log_callback=None):
     log("\n 4) \n")
     if dut.connect():
         log("SUCCESS! DUT connected-configuring for test...")
-        voltage = dut.read_input_voltage()
-        if voltage is not None:
-            voltageMV = voltage / 1000
+        dut_reported_uv = dut.read_input_voltage()  # NEW: value reported internally by DUT
+        if dut_reported_uv is not None:
+            dut_reported_mv = dut_reported_uv / 1000  # NEW: DUT-reported voltage in mV
             expected_mv = DUT_INPUT_MV_TEST["expected_mv"]
             tolerance = DUT_INPUT_MV_TEST["tolerance_mv"]
 
             upper_lim = expected_mv + tolerance
             lower_lim = expected_mv - tolerance
 
-            log("DUT Input voltage: {:.3f} uV".format(voltage))
-            log("raw microvolts reading is: " + str(voltage))
-            log("mili volts is: " + str(voltageMV))
+            log(f"DUT Reported Voltage: {dut_reported_mv:.3f} mV")  # NEW: honest DUT value
+            log(f"Reference (DAQ) Voltage: {daq_measured_mv:.3f} mV")  # NEW: comparison reference
 
             log("\n 5) \n")
-            if lower_lim < voltageMV < upper_lim:
+            if lower_lim < dut_reported_mv < upper_lim:
                 log(f"THIS DUT PASSED!! The upper limit was {upper_lim} and the lower limit was {lower_lim}")
                 log_step(
                     event="MEASURE",
                     step="DUT_READ",
-                    measured=f"{voltageMV:.3f}",
+                    measured=f"{dut_reported_mv:.3f}",
                     expected=f"{expected_mv}",
                     tolerance=f"±{tolerance}",
                     units=DUT_INPUT_MV_TEST["units"],
@@ -212,11 +213,11 @@ def run_test_sequence(serial_number, log_callback=None):
 
             else:
                 overall_result = "FAIL"  # NEW
-                log(f"THIS DUT FAILED!! The measured voltage was: {voltageMV}")
+                log(f"THIS DUT FAILED!! DUT reported {dut_reported_mv:.3f} mV")
                 log_step(
                     event="MEASURE",
                     step="DUT_READ",
-                    measured=f"{voltageMV:.3f}",
+                    measured=f"{dut_reported_mv:.3f}",
                     expected=f"{expected_mv}",
                     tolerance=f"±{tolerance}",
                     units=DUT_INPUT_MV_TEST["units"],
