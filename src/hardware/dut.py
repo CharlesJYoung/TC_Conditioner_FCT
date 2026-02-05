@@ -73,43 +73,42 @@ class DUT:
             self.connected = False
             print("Disconnected from DUT")
 
-    def read_input_voltage(self):
+    def read_input_voltage(self, ch: int):
         """
-        Read input voltage from input registers 146 (upper word) and 147 (lower word)
-        as 32-bit float in microvolts, matching the approach in spark.py.
+        Read input voltage for a given DUT channel.
 
-        Returns:
-            float: Voltage in uV if successful, None otherwise.
+        DUT channels are numbered 1–8.
+        Each channel occupies two holding registers:
+            ch1 -> 140–141
+            ch2 -> 142–143
+            ...
+            ch8 -> 154–155
         """
-        if not self.connected:
-            print("Not connected to DUT. Call connect() first.")
+
+        if not 1 <= ch <= 8:
+            raise ValueError(f"DUT channel must be 1–8, got {ch}")
+
+        # Calculate starting register for requested channel
+        start_register = 138 + (ch * 2)
+
+        regs = self.client.read_input_registers(start_register, count=2)
+        if not regs or not regs.registers:
             return None
 
-        try:
-            # Match spark.py: address pos, then count= and device_id= as keywords
-            # (fixes pos arg error: count is kw-only after * in pymodbus sig)
-            result = self.client.read_input_registers(146, count=2, device_id=1)
-            if result.isError():
-                print("Modbus read error: {}".format(result))
-                return None
+        # Combine two 16-bit registers into 32-bit little-endian float
+        high_word = regs.registers[0]
+        low_word = regs.registers[1]
 
-            # Match spark.py unpacking: Combine as (reg146 << 16) | reg147, then little-endian bytes
-            combined = (result.registers[0] << 16) | result.registers[1]
-            byte_data = combined.to_bytes(4, byteorder='little')
+        # Reassemble raw 32-bit value
+        combined = (high_word << 16) | low_word
 
-            # Unpack as IEEE 754 float (little-endian)
-            voltage_uv = struct.unpack('<f', byte_data)[0]
-            return voltage_uv
+        # Convert to bytes using DUT's byte order
+        byte_data = combined.to_bytes(4, byteorder="little")
 
-        except ModbusException as e:
-            print("Modbus read error: {}".format(e))
-            return None
-        except struct.error as e:
-            print("Float unpack error: {}".format(e))
-            return None
-        except Exception as e:
-            print("Unexpected error during read: {}".format(e))
-            return None
+        # Decode IEEE-754 float32
+        value_mv = struct.unpack("<f", byte_data)[0]
+
+        return value_mv
 
     def __enter__(self):
         self.connect()

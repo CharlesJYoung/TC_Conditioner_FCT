@@ -77,7 +77,7 @@ def run_test_sequence(serial_number, log_callback=None):
     log("1)\n")
 
     p470 = P470Interface()  # Uses P470_CONFIG['host/port']
-    ch = 1
+    ch = 0
 
     if p470.connect():  # This is your "successful connection" check
         log(f"P470 connected—Configuring ch{ch} for {P470_OUTPUT_MV_TEST['expected_mv']} mV test...")
@@ -133,8 +133,9 @@ def run_test_sequence(serial_number, log_callback=None):
             seebeck_mv_per_c = 0.040
             delta_temp_c = diff_mv / seebeck_mv_per_c
 
-            log(f"Meter Measured: {daq_measured_mv:.3f} mV | Expected: {TEST_VOLTAGE_MV} mV | "
+            log(f"Meter Measured: {daq_measured_mv:.3f} mV | Expected: {expected_mv} mV | "
                 f"\nDiff: {diff_mv:.3f} mV ({percent_diff:.2f}%) | {status}")
+            log("\n 3) \n")
             log(f"Error between Meter and P470 is equivalent for Type K TC: "
                 f"{delta_temp_c:.2f} °C (at {seebeck_mv_per_c * 1000:.0f} µV/°C Seebeck)")
 
@@ -150,6 +151,7 @@ def run_test_sequence(serial_number, log_callback=None):
                 result=status,
                 message=f"Diff={diff_mv:.3f} mV ({percent_diff:.2f}%)"
             )
+
 
         else:
             log("DAQ read failed—no comparison")
@@ -174,18 +176,25 @@ def run_test_sequence(serial_number, log_callback=None):
 
     # Reconnect P470 if needed for DUT phase
     if p470.connect():
-        log("P470 connected to application again!")
+        log("P470 connected to application again!--routing stimulus back to DUT")
         p470.UNroute_to_test_output()
     else:
         log("P470 failed to reconnect to app")
 
-    time.sleep(2)
+    time.sleep(5)
+    p470.UNroute_to_test_output()
+
+
+    log(f"Stimulus that was sent to DUT is: {daq_measured_mv:.3f} mV (post-relay restore)")
 
     dut = DUT()
     log("\n 4) \n")
     if dut.connect():
         log("SUCCESS! DUT connected-configuring for test...")
-        dut_reported_uv = dut.read_input_voltage()  # NEW: value reported internally by DUT
+        DUT_CHANNEL = 1
+        p470.UNroute_to_test_output()
+        time.sleep(5)
+        dut_reported_uv = dut.read_input_voltage(DUT_CHANNEL)  # NEW: value reported internally by DUT
         if dut_reported_uv is not None:
             dut_reported_mv = dut_reported_uv / 1000  # NEW: DUT-reported voltage in mV
             expected_mv = DUT_INPUT_MV_TEST["expected_mv"]

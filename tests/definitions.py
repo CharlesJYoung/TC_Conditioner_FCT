@@ -9,7 +9,7 @@ no GUI interaction.
 
 P470_OUTPUT_MV_TEST = {
     "name": "P470 Output Accuracy",
-    "expected_mv": 75.0,
+    "expected_mv": 20.0,
     "tolerance_mv": 1.0,
     "units": "mV",
     "used_by": ["channel_accuracy"]
@@ -19,7 +19,7 @@ P470_OUTPUT_MV_TEST = {
 
 DUT_INPUT_MV_TEST = {
     "name": "DUT Input Accuracy",
-    "expected_mv": 75.0,
+    "expected_mv": 20.0,
     "tolerance_mv": 0.5,
     "units": "mV",
     "used_by": ["run_test_sequence"]
