@@ -34,6 +34,8 @@ def connect_daq():
     try:
         daq = rm.open_resource(DAQ970A_CONFIG['visa_str'])
         daq.timeout = DAQ970A_CONFIG['timeout']
+        #daq.write_termination = '\n'
+        #daq.read_termination = '\n'                 #this and line above attempt to solve -420 error on daq and a failure to read new meter
         idn = daq.query('*IDN?')
         print(f"Connected: {idn.strip()}")
         return daq

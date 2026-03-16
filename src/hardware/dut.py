@@ -2,8 +2,8 @@
 DUT (Device Under Test) interface module.
 
 This module provides a class for connecting to the DUT via Modbus TCP.
-It follows a similar structure to p470.py and meter.py for consistency,
-while adopting the register reading and unpacking approach from spark.py
+It follows a similar structure to p470.py and meter.py,
+it adopts the register reading and unpacking
 for accurate float decoding (little-endian 32-bit from two input registers).
 
 - Uses config from src.utils.config.
@@ -49,7 +49,7 @@ class DUT:
         timeout = 0.05  # Short timeout for quick connect test
 
         try:
-            self.client = ModbusTcpClient(host, port=port, timeout=timeout)
+            self.client = ModbusTcpClient(host, port=port, timeout=0.2)
             if self.client.connect():
                 self.connected = True
                 print("Successfully connected to DUT at {}:{}".format(host, port))
@@ -110,6 +110,142 @@ class DUT:
 
         return value_mv
 
+    def write_serial_number(self, serial_string: str) -> bool:
+        """
+        Write the DUT serial number across registers:
+
+            613 -> MSW (upper 16 bits of 32-bit serial number)
+            614 -> LSW (lower 16 bits)
+            615 -> ASCII code of revision letter
+
+        Args:
+            serial_string (str): Full serial (e.g. "12345678_A")
+
+        Returns:
+            bool: True if write successful, False otherwise
+        """
+
+        if not self.connected:
+            raise RuntimeError("DUT not connected")
+
+        try:
+            # ---- Parse serial string ----
+            number_part, letter_part = serial_string.split("_")
+
+            serial_int = int(number_part)
+            revision_ascii = ord(letter_part)
+
+            # ---- Split 32-bit integer into two 16-bit words ----
+            msw = (serial_int >> 16) & 0xFFFF
+            lsw = serial_int & 0xFFFF
+
+            print(f"\nParsed Serial:")
+            print(f"  Full Number: {serial_int}")
+            print(f"  MSW (reg 613): {msw}")
+            print(f"  LSW (reg 614): {lsw}")
+            print(f"  Revision ASCII (reg 615): {revision_ascii}")
+
+            # ---- Read BEFORE values ----
+            before = self.client.read_holding_registers(address=613, count=3)   #should be 613
+            if before.isError():
+                print("Failed to read registers 613–615 before write")
+                return False
+
+            print("\nRegisters BEFORE write:")
+            print(f"  613: {before.registers[0]}")
+            print(f"  614: {before.registers[1]}")
+            print(f"  615: {before.registers[2]}")
+
+            # ---- Write MSW + LSW ----
+            result = self.client.write_registers(
+                address=613,
+                values=[msw, lsw]
+            )
+
+            if result.isError():
+                print("Failed writing MSW/LSW to 613–614")
+                return False
+
+            # ---- Write ASCII revision ----
+            result_rev = self.client.write_register(
+                address=615,
+                value=revision_ascii
+            )
+
+            if result_rev.isError():
+                print("Failed writing revision ASCII to 615")
+                return False
+
+            # ---- Read AFTER values ----
+            after = self.client.read_holding_registers(address=613, count=3)
+            if after.isError():
+                print("Failed to read registers 613–615 after write")
+                return False
+
+            print("\nRegisters AFTER write:")
+            print(f"  613: {after.registers[0]}")
+            print(f"  614: {after.registers[1]}")
+            print(f"  615: {after.registers[2]}")
+
+            # ---- Verification ----
+            if (after.registers[0] != msw or
+                    after.registers[1] != lsw or
+                    after.registers[2] != revision_ascii):
+                print("WARNING: Readback mismatch!")
+                return False
+
+            print("\nSerial number successfully written and verified.")
+            return True
+
+        except Exception as e:
+            print(f"Error writing serial number: {e}")
+            return False
+
+
+    def write_register(self, address: int, value: int):
+        """
+        Write a single holding register to the DUT.
+        """
+
+        if not self.connected:
+            raise RuntimeError("DUT not connected")
+
+        try:
+            result = self.client.write_register(address=address, value=value)
+
+            if result.isError():
+                print(f"Failed writing register {address}")
+                return False
+
+            return True
+
+        except Exception as e:
+            print(f"Error writing register {address}: {e}")
+            return False
+
+
+    def read_register(self, address: int):
+        """
+        Read a single holding register from the DUT.
+        """
+
+        if not self.connected:
+            raise RuntimeError("DUT not connected")
+
+        try:
+            result = self.client.read_holding_registers(address=address, count=1)
+
+            if result.isError():
+                print(f"Failed reading register {address}")
+                return None
+
+            return result.registers[0]
+
+        except Exception as e:
+            print(f"Error reading register {address}: {e}")
+            return None
+
+
     def __enter__(self):
         self.connect()
         return self
@@ -117,6 +253,37 @@ class DUT:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.disconnect()
         return False  # Re-raise any exceptions if needed
+
+    def write_registers(self, start_address: int, values: list, chunk_size: int = 4):
+        """
+        Write multiple contiguous holding registers to the DUT in safe chunks.
+
+        Args:
+            start_address (int): Starting register address.
+            values (list): List of integer values to write.
+            chunk_size (int): Maximum number of registers to write per Modbus request.
+                              Default is 4, safe for your 632-636 block.
+
+        Returns:
+            bool: True if all writes succeeded, False if any chunk failed.
+        """
+        if not self.connected:
+            raise RuntimeError("DUT not connected")
+
+        total = len(values)
+        for i in range(0, total, chunk_size):
+            chunk = values[i:i + chunk_size]
+            addr = start_address + i
+            try:
+                result = self.client.write_registers(address=addr, values=chunk)
+                if result.isError():
+                    print(f"Failed writing registers {addr}–{addr + len(chunk) - 1}")
+                    return False
+            except Exception as e:
+                print(f"Error writing registers {addr}–{addr + len(chunk) - 1}: {e}")
+                return False
+
+        return True
 
 # For quick testing: Run a simple connection test and read
 if __name__ == "__main__":
