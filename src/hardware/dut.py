@@ -77,19 +77,20 @@ class DUT:
         """
         Read input voltage for a given DUT channel.
 
-        DUT channels are numbered 1–8.
-        Each channel occupies two holding registers:
-            ch1 -> 140–141
-            ch2 -> 142–143
+        DUT channels are numbered 0–7.
+        Each channel occupies two input registers:
+
+            ch0 -> 140–141
+            ch1 -> 142–143
             ...
-            ch8 -> 154–155
+            ch7 -> 154–155
         """
 
-        if not 1 <= ch <= 8:
-            raise ValueError(f"DUT channel must be 1–8, got {ch}")
+        if not 0 <= ch <= 7:
+            raise ValueError(f"DUT channel must be 0–7, got {ch}")
 
         # Calculate starting register for requested channel
-        start_register = 138 + (ch * 2)
+        start_register = 140 + (ch * 2)
 
         regs = self.client.read_input_registers(start_register, count=2)
         if not regs or not regs.registers:
