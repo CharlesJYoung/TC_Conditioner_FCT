@@ -14,7 +14,7 @@ for accurate float decoding (little-endian 32-bit from two input registers).
 Requires: pymodbus library (add to requirements.txt if not present).
 Requires: struct for float unpacking.
 """
-
+import time
 import struct
 from pymodbus.client import ModbusTcpClient  # Note: Correct import path for pymodbus v3+
 from pymodbus.exceptions import ModbusException
@@ -285,6 +285,37 @@ class DUT:
                 return False
 
         return True
+
+    def read_input_voltage_avg(self, ch: int, num_samples=10, delay=0.02):
+        """
+        Take multiple DUT voltage readings and return the average.
+
+        Args:
+            ch (int): Channel number (0–7)
+            num_samples (int): Number of samples to average
+            delay (float): Delay between samples (seconds)
+
+        Returns:
+            float or None: Averaged voltage in uV, or None if all reads fail
+        """
+
+        samples = []
+
+        for _ in range(num_samples):
+            val = self.read_input_voltage(ch)
+            if val is not None:
+                samples.append(val)
+            time.sleep(delay)
+
+        if not samples:
+            return None
+
+        avg_uv = sum(samples) / len(samples)
+        avg_mv = avg_uv / 1000
+
+        print(f"DUT Averaged Voltage: {avg_mv:.3f} mV over {len(samples)} samples")
+
+        return avg_uv
 
 # For quick testing: Run a simple connection test and read
 if __name__ == "__main__":

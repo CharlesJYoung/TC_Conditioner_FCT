@@ -79,7 +79,35 @@ def read_voltage(daq):      #used to have 2nd arg '101'
     except pyvisa.VisaIOError as e:
         print(f"Read failed on Meter: {e}")
         return None
+def read_voltage_avg(daq, num_samples=10, delay=0.02):
+    """
+    Take multiple voltage readings and return the average.
 
+    Args:
+        daq: DAQ instrument handle
+        num_samples (int): Number of samples to average
+        delay (float): Delay between samples (seconds)
+
+    Returns:
+        float or None: Averaged voltage in volts, or None if all reads fail
+    """
+    samples = []
+
+    for _ in range(num_samples):
+        value = read_voltage(daq)
+        if value is not None:
+            samples.append(value)
+        time.sleep(delay)
+
+    if not samples:
+        return None
+
+    avg_v = sum(samples) / len(samples)
+    avg_mv = avg_v * 1000
+
+    print(f"DAQ Averaged Voltage: {avg_v:.6f} V ({avg_mv:.3f} mV) over {len(samples)} samples")
+
+    return avg_v
 
 if __name__ =="__main__":
     daq = connect_daq()

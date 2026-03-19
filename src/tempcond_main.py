@@ -18,7 +18,7 @@
 import time
 import struct
 from src.hardware.p470 import P470Interface  # Class for Ethernet control (host/port from config)
-from src.hardware.meter import connect_daq, read_voltage, clear_errors  # DAQ functions (visa_str from config)
+from src.hardware.meter import connect_daq, read_voltage, clear_errors, read_voltage_avg  # DAQ functions (visa_str from config)
 from src.utils.config import TEST_VOLTAGE_MV  # 75 mV test value
 from src.hardware.dut import DUT #all the methods from dut.py
 from src.logfile.setup import TestLogger
@@ -30,8 +30,24 @@ NORMALIZATION_POINTS_MV = [-10, 10, 30, 50, 70]
 
 
 # src/tempcond_main.py
-DEV_MODE = False
-SKIP_NORMALIZATION = False
+DEV_MODE = True
+SKIP_NORMALIZATION = True
+UNDO_NORMALIZATION = False
+
+def average_samples(read_func, num_samples=10, delay=0.02):
+    samples = []
+
+    for _ in range(num_samples):
+        val = read_func()
+        if val is not None:
+            samples.append(val)
+        time.sleep(delay)
+
+    if not samples:
+        return None
+
+    return sum(samples) / len(samples)
+
 
 def compute_linear_regression(x_vals, y_vals):
     """
@@ -55,15 +71,15 @@ def compute_linear_regression(x_vals, y_vals):
 
 def float_to_modbus_registers(value):
     """
-    Convert a Python float into two Modbus 16-bit registers
-    (IEEE-754 big-endian float).
-
-    Returns:
-        upper_reg, lower_reg
+    Convert float to two Modbus registers:
+    - Register order stays: [UPPER, LOWER]
+    - Each register stores bytes in LITTLE-ENDIAN format
     """
 
-    packed = struct.pack(">f", value)  # big-endian float
-    upper, lower = struct.unpack(">HH", packed)
+    packed = struct.pack("<f", value)  # little-endian float → [B0 B1 B2 B3]
+
+    lower = packed[0] | (packed[1] << 8)   # B0 B1
+    upper = packed[2] | (packed[3] << 8)   # B2 B3
 
     return upper, lower
 
@@ -75,6 +91,10 @@ def run_test_sequence(serial_number, log_callback=None):
     """
 
     test_logger = TestLogger(serial_number)
+
+    if UNDO_NORMALIZATION and not SKIP_NORMALIZATION:
+        log("WARNING: UNDO_NORMALIZATION overrides computed normalization")
+        log("Consider closing the application and changing test settings")
 
     # NEW: helper to enforce consistent CSV logging everywhere
     def log_step(*, event, step, result="", message="",
@@ -167,7 +187,7 @@ def run_test_sequence(serial_number, log_callback=None):
         daq = connect_daq()
         if daq:
             clear_errors(daq)
-            measured_v = read_voltage(daq)
+            measured_v = read_voltage_avg(daq, num_samples=10)
             if measured_v is not None:
                 daq_measured_mv = measured_v * 1000
 
@@ -222,204 +242,304 @@ def run_test_sequence(serial_number, log_callback=None):
     if dut.connect():
         log("SUCCESS! DUT connected-configuring for test...")
 
+        # ---- READ EEPROM REGISTERS (RAW) ----
+        log("\nReading EEPROM registers (raw)...")
+
+        eeprom_addresses = [
+            600,        # Board Rev
+            603, 604, 605,   # MAC Address
+            606, 607,        # IP Address
+            612,        # Self Test Count
+            624, 625    # Normalization Date
+        ]
+
+        # ---- DECODE EEPROM DATA ----
+        board_rev = dut.read_register(600)
+
+        mac_regs = [dut.read_register(603),
+                    dut.read_register(604),
+                    dut.read_register(605)]
+
+        ip_regs = [dut.read_register(606),
+                   dut.read_register(607)]
+
+        self_test = dut.read_register(612)
+
+        date_reg = dut.read_register(624)
+        year_reg = dut.read_register(625)
+
+        # ---- Decode MAC ----
+        mac_bytes = []
+        for reg in mac_regs:
+            mac_bytes.append((reg >> 8) & 0xFF)
+            mac_bytes.append(reg & 0xFF)
+        mac_str = ":".join(f"{b:02X}" for b in mac_bytes)
+
+        # ---- Decode IP ----
+        ip_bytes = []
+        for reg in ip_regs:
+            ip_bytes.append((reg >> 8) & 0xFF)
+            ip_bytes.append(reg & 0xFF)
+        ip_str = ".".join(str(b) for b in ip_bytes)
+
+        # ---- Decode Date ----
+        day = (date_reg >> 8) & 0xFF
+        month = date_reg & 0xFF
+
+        # Swap bytes for year
+        year = ((year_reg & 0xFF) << 8) | ((year_reg >> 8) & 0xFF)
+
+        # ---- Display ----
+        log("\n===== EEPROM DATA (DECODED) =====")
+        log(f"Board Rev        : 0x{board_rev:04X}")
+        log(f"MAC Address      : {mac_str}")
+        log(f"IP Address       : {ip_str}")
+        log(f"Self Test Count  : {self_test}")
+        log(f"Normalization Date: {month:02}/{day:02}/{year}")
+        log("=================================")
+
+        # ---- WRITE + VERIFY BOARD REV ----
+        log("\nWriting Board Revision to register 600...")
+
+        board_rev_to_write = 0x1234
+
+        write_success = dut.write_register(600, board_rev_to_write)
+
+        if write_success:
+            read_back = dut.read_register(600)
+
+            log(f"Board Rev Written : 0x{board_rev_to_write:04X}")
+            log(f"Board Rev Readback: 0x{read_back:04X}")
+
+            print("\n===== BOARD REV WRITE CHECK =====")
+            print(f"Written : 0x{board_rev_to_write:04X}")
+            print(f"Readback: 0x{read_back:04X}")
+
+            if read_back == board_rev_to_write:
+                log("Board Rev WRITE PASS")
+                print("RESULT: PASS")
+            else:
+                log("Board Rev WRITE FAIL")
+                print("RESULT: FAIL")
+
+            print("=================================\n")
+
+        else:
+            log("Board Rev write failed")
+            print("Board Rev write failed")
+
         # ---- WRITE SERIAL NUMBER TO DUT ----
         log("Writing Serial Number to DUT registers 613/614/615...")
         dut.write_serial_number(serial_number)
         log("Serial Number write complete.")
 
-        log("Beginning normalization sweep...")
-
         all_coefficients = []
+        register_values = []
+        expected_register_map = {}
 
-        for ch in range(8):
-            log(f"\n===============================")
-            log(f"Normalizing Channel {ch}")
-            log(f"===============================")
+        if not SKIP_NORMALIZATION:
 
-            actual_mv_points = []
-            dut_mv_points = []
+            log("Beginning normalization sweep...")
 
-            for stimulus_mv in NORMALIZATION_POINTS_MV:
+            for ch in range(8):
+                log(f"\n===============================")
+                log(f"Normalizing Channel {ch}")
+                log(f"===============================")
 
-                log(f"\n--- Normalization Point: {stimulus_mv} mV ---")
+                actual_mv_points = []
+                dut_mv_points = []
 
-                # Set new stimulus
-                if not DEV_MODE:
-                    p470.set_channel_value(ch, stimulus_mv)
-                    time.sleep(1)       #stimulus settle
+                for stimulus_mv in NORMALIZATION_POINTS_MV:
 
-                # Route to DAQ
-                if not DEV_MODE:
-                    p470.route_to_test_output(ch)
-                    time.sleep(1)       #meter settle
+                    log(f"\n--- Normalization Point: {stimulus_mv} mV ---")
 
-                # DAQ measurement (ground truth)
-                daq = connect_daq()
-                if daq:
-                    measured_v = read_voltage(daq)
-                    if measured_v is not None:
-                        actual_mv = measured_v * 1000
+                    # Set new stimulus
+                    if not DEV_MODE:
+                        p470.set_channel_value(ch, stimulus_mv)
+                        time.sleep(1)       #stimulus settle
+
+                    # Route to DAQ
+                    if not DEV_MODE:
+                        p470.route_to_test_output(ch)
+                        time.sleep(1)       #meter settle
+
+                    # DAQ measurement (ground truth)
+                    daq = connect_daq()
+                    if daq:
+                        measured_v = read_voltage_avg(daq, num_samples=10)
+                        if measured_v is not None:
+                            actual_mv = measured_v * 1000
+                        else:
+                            log("DAQ read failed during normalization point")
+                            continue
+                        daq.close()
                     else:
-                        log("DAQ read failed during normalization point")
+                        log("DAQ connection failed during normalization")
                         continue
-                    daq.close()
-                else:
-                    log("DAQ connection failed during normalization")
-                    continue
 
-                # Route stimulus back to DUT
-                if not DEV_MODE:
-                    p470.UNroute_to_test_output()
+                    # Route stimulus back to DUT
+                    if not DEV_MODE:
+                        p470.UNroute_to_test_output()
 
-                time.sleep(2.0)
+                    time.sleep(2.0)
 
-                # Read DUT
-                time.sleep(0.5)         #modbus catchup
-                dut_reported_uv = dut.read_input_voltage(ch)
+                    # Read DUT
+                    time.sleep(0.5)         #modbus catchup
+                    dut_reported_uv = dut.read_input_voltage_avg(ch, num_samples=10)
 
-                if dut_reported_uv is None:
-                    log("DUT read failed during normalization")
-                    continue
+                    if dut_reported_uv is None:
+                        log("DUT read failed during normalization")
+                        continue
 
-                dut_mv = dut_reported_uv / 1000
+                    dut_mv = dut_reported_uv / 1000
 
-                log(f"DAQ Actual: {actual_mv:.3f} mV | DUT Reported: {dut_mv:.3f} mV")
+                    log(f"DAQ Actual: {actual_mv:.3f} mV | DUT Reported: {dut_mv:.3f} mV")
 
-                # Store points
-                actual_mv_points.append(actual_mv)
-                dut_mv_points.append(dut_mv)
+                    # Store points
+                    actual_mv_points.append(actual_mv)
+                    dut_mv_points.append(dut_mv)
 
-                # Log CSV row
+                    # Log CSV row
+                    log_step(
+                        event="MEASURE",
+                        step="NORMALIZATION_POINT",
+                        measured=f"{dut_mv:.3f}",
+                        expected=f"{actual_mv:.3f}",
+                        units="mV",
+                        message=f"Stimulus={stimulus_mv} mV"
+                    )
+
+                # ---- Compute regression for THIS channel ----
+                gain, offset = compute_linear_regression(dut_mv_points, actual_mv_points)
+                all_coefficients.append((gain, offset))
+
+                log(f"Channel {ch} Gain  : {gain:.8f}")
+                log(f"Channel {ch} Offset: {offset:.6f} mV")
+
+                # Log to CSV
                 log_step(
-                    event="MEASURE",
-                    step="NORMALIZATION_POINT",
-                    measured=f"{dut_mv:.3f}",
-                    expected=f"{actual_mv:.3f}",
+                    event="CALC",
+                    step="NORMALIZATION_REGRESSION",
+                    measured=f"ch{ch}: gain={gain:.8f}, offset={offset:.6f}",
                     units="mV",
-                    message=f"Stimulus={stimulus_mv} mV"
+                    message="Per-channel normalization result"
                 )
 
-            # ---- Compute regression for THIS channel ----
-            gain, offset = compute_linear_regression(dut_mv_points, actual_mv_points)
-            all_coefficients.append((gain, offset))
+                log("\nConverting coefficients to Modbus registers...")
 
-            log(f"Channel {ch} Gain  : {gain:.8f}")
-            log(f"Channel {ch} Offset: {offset:.6f} mV")
+                register_values = []
 
-            # Log to CSV
-            log_step(
-                event="CALC",
-                step="NORMALIZATION_REGRESSION",
-                measured=f"ch{ch}: gain={gain:.8f}, offset={offset:.6f}",
-                units="mV",
-                message="Per-channel normalization result"
-            )
+                expected_register_map = {}  # NEW: track expected values per register
 
-        log("\nConverting coefficients to Modbus registers...")
+            for ch, (gain, offset) in enumerate(all_coefficients):
+                gain_upper, gain_lower = float_to_modbus_registers(gain)
+                offset_upper, offset_lower = float_to_modbus_registers(offset)
 
-        register_values = []
+                base_addr = 632 + (ch * 4)
 
-        expected_register_map = {}  # NEW: track expected values per register
+                log(f"\nChannel {ch} Register Map:")
+                log(f"  Gain   -> {base_addr}:{gain_upper}  {base_addr + 1}:{gain_lower}")
+                log(f"  Offset -> {base_addr + 2}:{offset_upper}  {base_addr + 3}:{offset_lower}")
 
-        for ch, (gain, offset) in enumerate(all_coefficients):
-            gain_upper, gain_lower = float_to_modbus_registers(gain)
-            offset_upper, offset_lower = float_to_modbus_registers(offset)
+                # Store expected values for verification
+                expected_register_map[base_addr] = gain_upper
+                expected_register_map[base_addr + 1] = gain_lower
+                expected_register_map[base_addr + 2] = offset_upper
+                expected_register_map[base_addr + 3] = offset_lower
 
-            base_addr = 632 + (ch * 4)
-
-            log(f"\nChannel {ch} Register Map:")
-            log(f"  Gain   -> {base_addr}:{gain_upper}  {base_addr + 1}:{gain_lower}")
-            log(f"  Offset -> {base_addr + 2}:{offset_upper}  {base_addr + 3}:{offset_lower}")
-
-            # Store expected values for verification
-            expected_register_map[base_addr] = gain_upper
-            expected_register_map[base_addr + 1] = gain_lower
-            expected_register_map[base_addr + 2] = offset_upper
-            expected_register_map[base_addr + 3] = offset_lower
-
-            register_values.extend([
-                gain_upper,
-                gain_lower,
-                offset_upper,
-                offset_lower
-            ])
+                register_values.extend([
+                    gain_upper,
+                    gain_lower,
+                    offset_upper,
+                    offset_lower
+                ])
 
         log(f"Writing {len(register_values)} normalization registers to DUT...")
 
-        dut.write_registers(632, register_values, chunk_size=32)
-        #dut.write_registers(632, [gain_upper,gain_lower])
-        #dut.write_register(633, gain_lower)
+        # ---- NEW: Handle UNDO_NORMALIZATION ----
+        log(f"Preparing normalization register write...")
 
-        #dut.write_registers(634, [offset_upper,offset_lower])
-        #dut.write_register(635, offset_lower)
+        # Total registers = 8 channels × 4 regs each
+        TOTAL_REGS = 32
 
-        log("Normalization registers written.")
+        if UNDO_NORMALIZATION:
+            log("UNDO_NORMALIZATION active — writing ZERO coefficients to all channels")
 
+            register_values = [0] * TOTAL_REGS
+            expected_register_map = {632 + i: 0 for i in range(TOTAL_REGS)}
 
+        elif not SKIP_NORMALIZATION:
+            log(f"Writing {len(register_values)} normalization registers to DUT...")
 
-        log_step(
-            event="CALC",
-            step="NORMALIZATION_REGRESSION",
-            measured=f"gain={gain:.8f}, offset={offset:.6f}",
-            units="mV",
-            message="Linear regression normalization result"
-        )
+            # expected_register_map already built during conversion
 
-        log("\nVerifying ALL normalization registers...")
+        else:
+            log("SKIP_NORMALIZATION active — not modifying normalization registers")
+            register_values = None
 
-        verification_pass = True
+        if register_values is not None:
+            dut.write_registers(632, register_values, chunk_size=32)
+            log("Normalization registers written.")
 
-        for addr, expected in expected_register_map.items():
-            read_val = dut.read_register(addr)
+        if not SKIP_NORMALIZATION:
+            log_step(
+                event="CALC",
+                step="NORMALIZATION_REGRESSION",
+                measured="Per-channel gains/offsets computed",
+                units="mV",
+                message="Linear regression normalization completed"
+            )
 
-            if read_val != expected:
-                verification_pass = False
-                log(f"MISMATCH @ {addr}: expected {expected}, got {read_val}")
+        if register_values is not None:
+
+            log("\nVerifying ALL normalization registers...")
+
+            verification_pass = True
+
+            for addr, expected in expected_register_map.items():
+                read_val = dut.read_register(addr)
+
+                if read_val != expected:
+                    verification_pass = False
+                    log(f"MISMATCH @ {addr}: expected {expected}, got {read_val}")
+
+                    log_step(
+                        event="WRITE",
+                        step="NORMALIZATION_VERIFY",
+                        result="FAIL",
+                        message=f"Addr {addr}: expected {expected}, got {read_val}"
+                    )
+                else:
+                    log(f" OK @ {addr}: {read_val}")
+
+            if verification_pass:
+                log("\nALL normalization registers verified successfully!")
 
                 log_step(
                     event="WRITE",
-                    step="NORMALIZATION_VERIFY",
-                    result="FAIL",
-                    message=f"Addr {addr}: expected {expected}, got {read_val}"
+                    step="NORMALIZATION_WRITE",
+                    result="PASS",
+                    message="All normalization registers verified"
                 )
             else:
-                log(f" OK @ {addr}: {read_val}")
+                log("\n ERROR: One or more register mismatches detected!")
 
-        if verification_pass:
-            log("\nALL normalization registers verified successfully!")
+                overall_result = "FAIL"
 
-            log_step(
-                event="WRITE",
-                step="NORMALIZATION_WRITE",
-                result="PASS",
-                message="All normalization registers verified"
-            )
+                log_step(
+                    event="WRITE",
+                    step="NORMALIZATION_WRITE",
+                    result="FAIL",
+                    message="Register verification mismatch detected"
+                )
+
         else:
-            log("\n ERROR: One or more register mismatches detected!")
-
-            overall_result = "FAIL"
-
-            log_step(
-                event="WRITE",
-                step="NORMALIZATION_WRITE",
-                result="FAIL",
-                message="Register verification mismatch detected"
-            )
-
-            overall_result = "FAIL"
-
-            log_step(
-                event="WRITE",
-                step="NORMALIZATION_WRITE",
-                result="FAIL",
-                message="Register verification mismatch"
-            )
-
+            log("Skipping normalization verification (no registers written)")
 
         #DUT_CHANNEL = 0
         p470.UNroute_to_test_output()
         time.sleep(5)
-        dut_reported_uv = dut.read_input_voltage(ch)  # NEW: value reported internally by DUT
+        dut_reported_uv = dut.read_input_voltage_avg(ch, num_samples=10)  # NEW: value reported internally by DUT
         if dut_reported_uv is not None:
             dut_reported_mv = dut_reported_uv / 1000  # NEW: DUT-reported voltage in mV
 
@@ -441,6 +561,85 @@ def run_test_sequence(serial_number, log_callback=None):
             result="FAIL",
             message="Failed to connect to DUT"
         )
+
+    # =========================================================
+    # 30 mV VERIFICATION TEST (ALL CHANNELS)
+    # =========================================================
+    if not DEV_MODE:
+        log("\nStarting 30 mV verification across all channels...")
+
+        #VERIFY_MV = 30.0
+        verification_list = [-20.0, 30.0, 60.0]
+
+        for ch in range(8):
+            for voltage in verification_list:
+                log(f"\n--- Channel {ch} {voltage} mV Verification ---")
+
+                # Set stimulus
+                if not DEV_MODE:
+                    p470.set_channel_value(ch, voltage)
+                    time.sleep(1)
+
+                    p470.route_to_test_output(ch)
+                    time.sleep(1)
+
+                # Measure with DAQ (ground truth)
+                if not DEV_MODE:
+                    daq = connect_daq()
+                    if daq:
+                        measured_v = read_voltage_avg(daq, num_samples=10)
+                        if measured_v is not None:
+                            actual_mv = measured_v * 1000
+                        else:
+                            log(f"DAQ read failed on channel {ch}")
+                            continue
+                        daq.close()
+                    else:
+                        log(f"DAQ connect failed on channel {ch}")
+                        continue
+                else:
+                    actual_mv = voltage  # Fake reference in dev mode
+
+                # Route back to DUT
+                if not DEV_MODE:
+                    p470.UNroute_to_test_output()
+
+                time.sleep(2.0)
+
+                # Read DUT
+                dut_reported_uv = dut.read_input_voltage_avg(ch, num_samples=10)
+                if dut_reported_uv is None:
+                    log(f"DUT read failed on channel {ch}")
+                    continue
+
+                dut_mv = dut_reported_uv / 1000
+
+                error_mv = dut_mv - actual_mv
+
+                log(f"DAQ Actual: {actual_mv:.3f} mV | DUT: {dut_mv:.3f} mV | Error: {error_mv:.3f} mV")
+
+                # Simple pass/fail (you can tighten later)
+                tolerance = 0.5  # mV
+
+                if abs(error_mv) <= tolerance:
+                    log(f"PASS (±{tolerance} mV)")
+                    result = "PASS"
+                else:
+                    log(f"FAIL (±{tolerance} mV)")
+                    result = "FAIL"
+                    overall_result = "FAIL"
+
+                # CSV log
+                log_step(
+                    event="MEASURE",
+                    step=f"[{voltage}]MV_VERIFICATION",
+                    measured=f"{dut_mv:.3f}",
+                    expected=f"{actual_mv:.3f}",
+                    tolerance=str(tolerance),
+                    units="mV",
+                    result=result,
+                    message=f"Channel {ch}"
+                )
 
     log("\n ======== Test Sequence Complete ======== ")
 
