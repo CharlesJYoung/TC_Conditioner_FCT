@@ -25,7 +25,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import QIcon
-from src.tempcond_main import run_test_sequence
+from src.tempcond_main import (run_test_sequence, DUT)
 
 # Hard-coded plugin path (your working fix - keep it)
 os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = (
@@ -233,7 +233,7 @@ class MainWindow(QMainWindow):
             # Start thread
             self.worker = Worker(serial, parent=self)
             self.worker.log_signal.connect(self.log_message)  # Real-time log updates
-            self.worker.finished.connect(lambda: start_btn.setEnabled(True))  # Re-enable on finish
+            self.worker.finished.connect(lambda: self.on_test_finished(start_btn))
             self.worker.start()
 
         else:
@@ -242,13 +242,85 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Invalid Serial", "Format must be 12345678_A")
 
     #
+
+    def on_test_finished(self, start_btn):
+        """
+        Called once when test thread fully completes.
+        """
+        start_btn.setEnabled(True)
+
+        # Run LED test exactly once
+        self.run_led_test()
+
     def log_message(self, message, color="black"):
         """Append a colored message to the progress log and auto-scroll"""
         html = f'<span style="color:{color};">{message}</span><br>'
         self.progress_log.append(html)
         # Auto-scroll to bottom
         self.progress_log.verticalScrollBar().setValue(self.progress_log.verticalScrollBar().maximum())
+
+
     #
+
+    def run_led_test(self):
+        """
+        Operator-driven LED verification test.
+        """
+
+        # ---- Initial instruction prompt ----
+        reply = QMessageBox.information(
+            self,
+            "LED Test",
+            "The LED test is about to begin.\n\n"
+            "You will see a series of prompts asking you to verify the LED color on the DUT.\n\n"
+            "Press OK to continue.",
+            QMessageBox.Ok
+        )
+
+        # ---- Connect to DUT ----
+        dut = DUT()
+        if not dut.connect():
+            QMessageBox.critical(self, "Error", "Failed to connect to DUT for LED test.")
+            return
+
+        # ---- LED Test Steps ----
+        led_steps = [
+            (1, "RED"),
+            (2, "GREEN"),
+            (4, "BLUE")
+        ]
+
+        for value, color in led_steps:
+
+            # Write register to change LED
+            success = dut.write_register(599, value)
+
+            if not success:
+                self.log_message(f"LED {color}: WRITE FAILED", "red")
+                continue
+
+            # Prompt operator
+            reply = QMessageBox.question(
+                self,
+                "LED Verification",
+                f"Check the LED.\n\nIs it {color}?\n\n"
+                "Press YES for PASS, NO for FAIL.",
+                QMessageBox.Yes | QMessageBox.No
+            )
+
+            if reply == QMessageBox.Yes:
+                self.log_message(f"LED {color}: PASS", "green")
+            else:
+                self.log_message(f"LED {color}: FAIL", "red")
+
+        # ---- Done ----
+        dut.disconnect()
+
+        QMessageBox.information(
+            self,
+            "LED Test Complete",
+            "LED test complete."
+        )
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)

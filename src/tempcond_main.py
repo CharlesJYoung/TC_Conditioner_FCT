@@ -33,6 +33,7 @@ NORMALIZATION_POINTS_MV = [-10, 10, 30, 50, 70]
 DEV_MODE = True
 SKIP_NORMALIZATION = True
 UNDO_NORMALIZATION = False
+SKIP_EEPROM_WRITE = True
 
 def average_samples(read_func, num_samples=10, delay=0.02):
     samples = []
@@ -268,6 +269,9 @@ def run_test_sequence(serial_number, log_callback=None):
         date_reg = dut.read_register(624)
         year_reg = dut.read_register(625)
 
+        #read & decode LED register
+        led_reg = dut.read_register(599)                                                                                        #LED
+
         # ---- Decode MAC ----
         mac_bytes = []
         for reg in mac_regs:
@@ -297,36 +301,136 @@ def run_test_sequence(serial_number, log_callback=None):
         log(f"Self Test Count  : {self_test}")
         log(f"Normalization Date: {month:02}/{day:02}/{year}")
         log("=================================")
+        log(f"LED Conrol Register 599 is: {led_reg}")                                                                                        #LED
 
-        # ---- WRITE + VERIFY BOARD REV ----
-        log("\nWriting Board Revision to register 600...")
+        if not SKIP_EEPROM_WRITE:
+            # ---- WRITE + VERIFY EEPROM BLOCK ----
+            log("\nWriting EEPROM fields (Board Rev, MAC, IP, Date)...")
 
-        board_rev_to_write = 0x1234
+            # ---------------------------
+            # VALUES TO WRITE (EDIT HERE)
+            # ---------------------------
+            board_rev_to_write = 0x1234
+            testled = 5                                                                                        #LED
+            mac_to_write = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55]  # 00:11:22:33:44:55
+            ip_to_write = [192, 168, 100, 30]  # 192.168.100.50
 
-        write_success = dut.write_register(600, board_rev_to_write)
+            day = 25
+            month = 12
+            year = 2025
 
-        if write_success:
-            read_back = dut.read_register(600)
+            # ---------------------------
+            # PACK DATA INTO REGISTERS
+            # ---------------------------
 
-            log(f"Board Rev Written : 0x{board_rev_to_write:04X}")
-            log(f"Board Rev Readback: 0x{read_back:04X}")
+            # MAC → 3 registers
+            mac_regs_to_write = [
+                (mac_to_write[0] << 8) | mac_to_write[1],
+                (mac_to_write[2] << 8) | mac_to_write[3],
+                (mac_to_write[4] << 8) | mac_to_write[5],
+            ]
 
-            print("\n===== BOARD REV WRITE CHECK =====")
-            print(f"Written : 0x{board_rev_to_write:04X}")
-            print(f"Readback: 0x{read_back:04X}")
+            # IP → 2 registers
+            ip_regs_to_write = [
+                (ip_to_write[0] << 8) | ip_to_write[1],
+                (ip_to_write[2] << 8) | ip_to_write[3],
+            ]
 
-            if read_back == board_rev_to_write:
-                log("Board Rev WRITE PASS")
-                print("RESULT: PASS")
-            else:
-                log("Board Rev WRITE FAIL")
-                print("RESULT: FAIL")
+            # Date
+            date_reg_to_write = (day << 8) | month
+            year_reg_to_write = ((year & 0xFF) << 8) | ((year >> 8) & 0xFF)
 
-            print("=================================\n")
+            # ---------------------------
+            # WRITE TO DUT
+            # ---------------------------
+            write_ok = True
+            write_ok &= dut.write_register(599, testled)                                               #LED
+            time.sleep(0.1)
+            write_ok &= dut.write_register(600, board_rev_to_write)
+            time.sleep(0.1)
 
-        else:
-            log("Board Rev write failed")
-            print("Board Rev write failed")
+            write_ok &= dut.write_registers(603, mac_regs_to_write, chunk_size=3)
+            time.sleep(0.1)
+            write_ok &= dut.write_registers(606, ip_regs_to_write, chunk_size=2)
+            time.sleep(0.1)
+
+            # Date MUST be written together (firmware requirement)
+            write_ok &= dut.write_registers(624, [date_reg_to_write, year_reg_to_write], chunk_size=2)
+            time.sleep(0.1)
+            # ---------------------------
+            # READ BACK
+            # ---------------------------
+            board_rev_rb = dut.read_register(600)
+
+            mac_regs_rb = [dut.read_register(603),
+                           dut.read_register(604),
+                           dut.read_register(605)]
+
+            ip_regs_rb = [dut.read_register(606),
+                          dut.read_register(607)]
+
+            date_reg_rb = dut.read_register(624)
+            year_reg_rb = dut.read_register(625)
+            time.sleep(0.2)
+            led_rb = dut.read_register(599)                                                                             #LED
+            # ---------------------------
+            # DECODE READBACK
+            # ---------------------------
+
+            # MAC
+            mac_bytes_rb = []
+            for reg in mac_regs_rb:
+                mac_bytes_rb.append((reg >> 8) & 0xFF)
+                mac_bytes_rb.append(reg & 0xFF)
+            mac_str_rb = ":".join(f"{b:02X}" for b in mac_bytes_rb)
+
+            mac_str_expected = ":".join(f"{b:02X}" for b in mac_to_write)
+
+            # IP
+            ip_bytes_rb = []
+            for reg in ip_regs_rb:
+                ip_bytes_rb.append((reg >> 8) & 0xFF)
+                ip_bytes_rb.append(reg & 0xFF)
+            ip_str_rb = ".".join(str(b) for b in ip_bytes_rb)
+
+            ip_str_expected = ".".join(str(b) for b in ip_to_write)
+
+            # Date
+            day_rb = (date_reg_rb >> 8) & 0xFF
+            month_rb = date_reg_rb & 0xFF
+            year_rb = ((year_reg_rb & 0xFF) << 8) | ((year_reg_rb >> 8) & 0xFF)
+
+            date_str_rb = f"{month_rb:02}/{day_rb:02}/{year_rb}"
+            date_str_expected = f"{month:02}/{day:02}/{year}"
+
+            # ---------------------------
+            # VERIFY
+            # ---------------------------
+            overall_pass = True
+
+            overall_pass &= (board_rev_rb == board_rev_to_write)
+            overall_pass &= (mac_str_rb == mac_str_expected)
+            overall_pass &= (ip_str_rb == ip_str_expected)
+            overall_pass &= (date_str_rb == date_str_expected)
+
+            result = "PASS" if overall_pass else "FAIL"
+
+            # ---------------------------
+            # OUTPUT
+            # ---------------------------
+            output = (
+                "\n===== EEPROM WRITE CHECK =====\n"
+                f"Board Rev : 0x{board_rev_rb:04X} (expected 0x{board_rev_to_write:04X})\n"
+                f"MAC       : {mac_str_rb} (expected {mac_str_expected})\n"
+                f"IP        : {ip_str_rb} (expected {ip_str_expected})\n"
+                f"Date      : {date_str_rb} (expected {date_str_expected})\n"
+                f"RESULT    : {result}\n"
+                f"LED Control Register 599 is: {led_rb}\n"                                                                   #LED
+                "=================================\n"
+            )
+
+
+            log(output)
 
         # ---- WRITE SERIAL NUMBER TO DUT ----
         log("Writing Serial Number to DUT registers 613/614/615...")
@@ -641,6 +745,15 @@ def run_test_sequence(serial_number, log_callback=None):
                     message=f"Channel {ch}"
                 )
 
+    # Ensure DUT connection is closed before GUI LED test
+    try:
+        dut.disconnect()
+        log("DUT connection closed.")
+    except Exception:
+        log("DUT disconnect skipped or failed.")
+
+    time.sleep(0.3)
+
     log("\n ======== Test Sequence Complete ======== ")
 
     log_step(  # NEW: final summary row
@@ -649,6 +762,8 @@ def run_test_sequence(serial_number, log_callback=None):
         result=overall_result,
         message="Test sequence complete"
     )
+
+
 
     test_logger.close()
 
