@@ -30,11 +30,11 @@ NORMALIZATION_POINTS_MV = [-10, 10, 30, 50, 70]
 
 
 # src/tempcond_main.py
-DEV_MODE = True
-SKIP_NORMALIZATION = True
-UNDO_NORMALIZATION = False
-SKIP_EEPROM_WRITE = True
-
+DEV_MODE = False             #Dev mode makes it so no issues if the p470 or DAQ is not connected
+SKIP_NORMALIZATION = False
+UNDO_NORMALIZATION = False  #This will make it so normalization registers are overwritten with default values
+SKIP_EEPROM_WRITE = False    #other various registers mapped to EEPROM can be skipped
+                            #skipping eeprom write will skip both normalization and undo norm (i think)
 def average_samples(read_func, num_samples=10, delay=0.02):
     samples = []
 
@@ -566,11 +566,58 @@ def run_test_sequence(serial_number, log_callback=None):
         # Total registers = 8 channels × 4 regs each
         TOTAL_REGS = 32
 
-        if UNDO_NORMALIZATION:
-            log("UNDO_NORMALIZATION active — writing ZERO coefficients to all channels")
+        #Gain registers include 632,633,636,637,640,641,644,645,648,649,652,653,656,657,660,661
+        #offset regs include 634,635,638,639,642,643,646,647,650,651,654,655,658,659,662,663
 
-            register_values = [0] * TOTAL_REGS
-            expected_register_map = {632 + i: 0 for i in range(TOTAL_REGS)}
+        if UNDO_NORMALIZATION:
+            log("UNDO_NORMALIZATION active — restoring default normalization values to all channels")
+            for ch in range(8):
+                gain, offset = 1, 0
+                all_coefficients.append((gain, offset))
+
+                log(f"Channel {ch} Gain  : {gain:.8f}")
+                log(f"Channel {ch} Offset: {offset:.6f} mV")
+
+                # Log to CSV
+                log_step(
+                    event="CALC",
+                    step="NORMALIZATION_REGRESSION",
+                    measured=f"ch{ch}: gain={gain:.8f}, offset={offset:.6f}",
+                    units="mV",
+                    message="Per-channel normalization result"
+                )
+
+                log("\nConverting coefficients to Modbus registers...")
+
+                register_values = []
+
+            expected_register_map = {}  # NEW: track expected values per register
+            #turn the gains and offsets into writable binary
+            for ch, (gain, offset) in enumerate(all_coefficients):
+                gain_upper, gain_lower = float_to_modbus_registers(gain)
+                offset_upper, offset_lower = float_to_modbus_registers(offset)
+
+                base_addr = 632 + (ch * 4)
+
+                log(f"\nChannel {ch} Register Map:")
+                log(f"  Gain   -> {base_addr}:{gain_upper}  {base_addr + 1}:{gain_lower}")
+                log(f"  Offset -> {base_addr + 2}:{offset_upper}  {base_addr + 3}:{offset_lower}")
+
+                # Store expected values for verification
+                expected_register_map[base_addr] = gain_upper
+                expected_register_map[base_addr + 1] = gain_lower
+                expected_register_map[base_addr + 2] = offset_upper
+                expected_register_map[base_addr + 3] = offset_lower
+
+                register_values.extend([
+                    gain_upper,
+                    gain_lower,
+                    offset_upper,
+                    offset_lower
+                ])
+            #old commented test, where everything is zero just to see if registers were being used by firmware yet
+            #register_values = [0] * TOTAL_REGS
+            #expected_register_map = {632 + i: 0 for i in range(TOTAL_REGS)}
 
         elif not SKIP_NORMALIZATION:
             log(f"Writing {len(register_values)} normalization registers to DUT...")

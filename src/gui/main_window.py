@@ -27,6 +27,8 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QIcon
 from src.tempcond_main import (run_test_sequence, DUT)
 
+skipLED_Test = False
+
 # Hard-coded plugin path (your working fix - keep it)
 os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = (
     r"C:\Users\youngc\OneDrive - Illinois Tool Works, Inc\Desktop"
@@ -250,7 +252,8 @@ class MainWindow(QMainWindow):
         start_btn.setEnabled(True)
 
         # Run LED test exactly once
-        self.run_led_test()
+        if not skipLED_Test:
+            self.run_led_test()
 
     def log_message(self, message, color="black"):
         """Append a colored message to the progress log and auto-scroll"""
@@ -285,9 +288,9 @@ class MainWindow(QMainWindow):
 
         # ---- LED Test Steps ----
         led_steps = [
+            (4, "BLUE"),
             (1, "RED"),
-            (2, "GREEN"),
-            (4, "BLUE")
+            (2, "GREEN")
         ]
 
         for value, color in led_steps:
