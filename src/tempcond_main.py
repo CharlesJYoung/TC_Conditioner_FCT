@@ -31,10 +31,11 @@ NORMALIZATION_POINTS_MV = [-10, 10, 30, 50, 70]
 
 
 # src/tempcond_main.py
-DEV_MODE = True             #Dev mode makes it so no issues if the p470 or DAQ is not connected
-SKIP_NORMALIZATION = True
+DEV_MODE = False             #Dev mode makes it so no issues if the p470 or DAQ is not connected
+SKIP_NORMALIZATION = False
 UNDO_NORMALIZATION = False  #This will make it so normalization registers are overwritten with default values
 SKIP_EEPROM_TEST = True    #other various registers mapped to EEPROM can be skipped
+                           #This is a developement test intended to be permanently skipped for production
                             #skipping eeprom write will skip both normalization and undo norm (i think)
 def average_samples(read_func, num_samples=10, delay=0.02):
     samples = []
@@ -426,7 +427,54 @@ def run_test_sequence(serial_number, log_callback=None):
         if not SKIP_NORMALIZATION:
             log("=========================================")
             log("Beginning Test Section 4)\n"
-                "tarting normalization sweep...")
+                "Checking eeprom is defaults, and correcting errors")
+
+            for ch in range(8):
+                gain, offset = 1, 0
+                all_coefficients.append((gain, offset))
+
+                log(f"Channel {ch} Gain  : {gain:.8f}")
+                log(f"Channel {ch} Offset: {offset:.6f} mV")
+
+                # Log to CSV
+                log_step(
+                    event="CALC",
+                    step="NORMALIZATION_REGRESSION",
+                    measured=f"ch{ch}: gain={gain:.8f}, offset={offset:.6f}",
+                    units="mV",
+                    message="Per-channel normalization result"
+                )
+
+                log("\nConverting coefficients to Modbus registers...")
+
+                register_values = []
+
+            expected_register_map = {}  # NEW: track expected values per register
+            #turn the gains and offsets into writable binary
+            for ch, (gain, offset) in enumerate(all_coefficients):
+                gain_upper, gain_lower = float_to_modbus_registers(gain)
+                offset_upper, offset_lower = float_to_modbus_registers(offset)
+
+                base_addr = 632 + (ch * 4)
+
+                log(f"\nChannel {ch} Register Map:")
+                log(f"  Gain   -> {base_addr}:{gain_upper}  {base_addr + 1}:{gain_lower}")
+                log(f"  Offset -> {base_addr + 2}:{offset_upper}  {base_addr + 3}:{offset_lower}")
+
+                # Store expected values for verification
+                expected_register_map[base_addr] = gain_upper
+                expected_register_map[base_addr + 1] = gain_lower
+                expected_register_map[base_addr + 2] = offset_upper
+                expected_register_map[base_addr + 3] = offset_lower
+
+                register_values.extend([
+                    gain_upper,
+                    gain_lower,
+                    offset_upper,
+                    offset_lower
+                ])
+
+            log("Starting Normalization sweep...")
 
             for ch in range(8):
                 log(f"\n===============================")
@@ -697,7 +745,7 @@ def run_test_sequence(serial_number, log_callback=None):
         #DUT_CHANNEL = 0
         p470.UNroute_to_test_output()
         time.sleep(5)
-        dut_reported_uv = dut.read_input_voltage_avg(ch, num_samples=10)  # NEW: value reported internally by DUT
+        dut_reported_uv = dut.read_input_voltage_avg(DUT_CHANNEL, num_samples=10)  # NEW: value reported internally by DUT
         if dut_reported_uv is not None:
             dut_reported_mv = dut_reported_uv / 1000  # NEW: DUT-reported voltage in mV
 
@@ -729,7 +777,8 @@ def run_test_sequence(serial_number, log_callback=None):
         log("\nStarting 30 mV verification across all channels...still has additional verification voltages active!!")
 
         #VERIFY_MV = 30.0
-        verification_list = [-20.0, 30.0, 60.0]
+        verification_list = [30.0]
+        #above list included -20 and 60 for normalization studies
 
         for ch in range(8):
             for voltage in verification_list:
