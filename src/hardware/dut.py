@@ -18,7 +18,10 @@ import time
 import struct
 from pymodbus.client import ModbusTcpClient  # Note: Correct import path for pymodbus v3+
 from pymodbus.exceptions import ModbusException
+
+
 from src.utils.config import DUT_CONFIG
+
 
 class DUT:
     """
@@ -48,21 +51,27 @@ class DUT:
         port = self.config['port']
         timeout = 0.05  # Short timeout for quick connect test
 
-        try:
-            self.client = ModbusTcpClient(host, port=port, timeout=0.2)
-            if self.client.connect():
-                self.connected = True
-                print("Successfully connected to DUT at {}:{}".format(host, port))
-                return True
-            else:
-                print("Failed to connect to DUT at {}:{}".format(host, port))
-                return False
-        except ModbusException as e:
-            print("Modbus connection error: {}".format(e))
-            return False
-        except Exception as e:
-            print("Unexpected error during DUT connection: {}".format(e))
-            return False
+        for attempt in range(3):
+            try:
+                if self.client:
+                    self.client.close()
+
+                self.client = ModbusTcpClient(host, port=port, timeout=1.0)
+
+                if self.client.connect():
+                    self.connected = True
+                    print(f"Successfully connected to DUT at {host}:{port}")
+                    return True
+                else:
+                    print(f"Connect attempt {attempt + 1} failed")
+                    time.sleep(0.5)
+
+            except Exception as e:
+                print(f"Connection error: {e}")
+                time.sleep(0.5)
+
+        print(f"Failed to connect to DUT at {host}:{port}")
+        return False
 
     def disconnect(self):
         """
@@ -246,6 +255,33 @@ class DUT:
             print(f"Error reading register {address}: {e}")
             return None
 
+    def check_coldjunction(self):
+
+        start_register = 130
+
+        regs = self.client.read_input_registers(start_register, count=2)
+        if not regs or not regs.registers:
+            return None
+
+        # Combine two 16-bit registers into 32-bit little-endian float
+        high_word = regs.registers[0]
+        low_word = regs.registers[1]
+
+        # Reassemble raw 32-bit value
+        combined = (high_word << 16) | low_word
+
+        # Convert to bytes using DUT's byte order
+        byte_data = combined.to_bytes(4, byteorder="little")
+
+        # Decode IEEE-754 float32
+        coldJunc_degC = struct.unpack("<f", byte_data)[0]
+
+        if 35 >= coldJunc_degC >= 15:           #were apparently ok with ambient between 59 and 95 deg F
+            result = "PASS"
+        else:
+            result = "FAIL"
+
+        return coldJunc_degC, result
 
     def __enter__(self):
         self.connect()
@@ -317,7 +353,89 @@ class DUT:
 
         return avg_uv
 
-# For quick testing: Run a simple connection test and read
+    def check_eeprom(self, log):
+        log("\nReading EEPROM registers (raw)...")
+
+        doSelfTest = self.read_register(406)
+        selfTestResult = self.read_register(407)    #These are not eeprom mapped to modbus
+
+        eeprom_addresses = [                        #these are actually MODBUS Addresses...
+            600,  # Board Rev
+            603, 604, 605,  # MAC Address
+            606, 607,  # IP Address
+            612,  # Self Test Count
+            624, 625  # Normalization Date
+        ]
+
+        # ---- DECODE EEPROM DATA ----
+
+        board_rev = self.read_register(600)
+
+        mac_regs = [self.read_register(603),
+                    self.read_register(604),
+                    self.read_register(605)]
+
+        ip_regs = [self.read_register(606),
+                   self.read_register(607)]
+
+        self_test = self.read_register(612)
+
+        date_reg = self.read_register(624)
+        year_reg = self.read_register(625)
+
+        # read & decode LED register
+        led_reg = self.read_register(599)       #this is also not eeprom mapped to modbus
+
+        # ---- Decode MAC ----
+        mac_bytes = []
+        for reg in mac_regs:
+            mac_bytes.append((reg >> 8) & 0xFF)
+            mac_bytes.append(reg & 0xFF)
+        mac_str = ":".join(f"{b:02X}" for b in mac_bytes)
+
+        # ---- Decode IP ----
+        ip_bytes = []
+        for reg in ip_regs:
+            ip_bytes.append((reg >> 8) & 0xFF)
+            ip_bytes.append(reg & 0xFF)
+        ip_str = ".".join(str(b) for b in ip_bytes)
+
+        # ---- Decode Date ----
+        day = (date_reg >> 8) & 0xFF
+        month = date_reg & 0xFF
+
+        # Swap bytes for year
+        year = ((year_reg & 0xFF) << 8) | ((year_reg >> 8) & 0xFF)
+
+        #Decode or leave raw self test
+
+
+        # ---- Display ----
+        log("\n===== EEPROM DATA (DECODED) =====")
+        log(f"Board Rev        : 0x{board_rev:04X}")
+        log(f"MAC Address      : {mac_str}")
+        log(f"IP Address       : {ip_str}")
+        log(f"Self Test Count  : {self_test}")
+        log(f"Normalization Date: {month:02}/{day:02}/{year}")
+        log("=============================")
+        log(f"LED Control Register 599 is: {led_reg}")
+        log(f"Do Self Test register was read to be: {doSelfTest}")
+        log(f"Self Test Result register was read to be: {selfTestResult} (0x{selfTestResult:04X})")
+
+        return {
+            "board_rev": board_rev,
+            "mac": mac_str,
+            "ip": ip_str,
+            "self_test": selfTestResult,
+            "self_test_pass": (selfTestResult == 0xFFFF and self_test!=0),
+            "date": f"{month:02}/{day:02}/{year}",
+            "led_reg": led_reg
+        }
+
+
+
+
+
 if __name__ == "__main__":
     dut = DUT()
     connected = dut.connect()

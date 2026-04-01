@@ -17,6 +17,7 @@
 
 import time
 import struct
+from datetime import datetime
 from src.hardware.p470 import P470Interface  # Class for Ethernet control (host/port from config)
 from src.hardware.meter import connect_daq, read_voltage, clear_errors, read_voltage_avg  # DAQ functions (visa_str from config)
 from src.utils.config import TEST_VOLTAGE_MV  # 75 mV test value
@@ -30,10 +31,10 @@ NORMALIZATION_POINTS_MV = [-10, 10, 30, 50, 70]
 
 
 # src/tempcond_main.py
-DEV_MODE = False             #Dev mode makes it so no issues if the p470 or DAQ is not connected
-SKIP_NORMALIZATION = False
+DEV_MODE = True             #Dev mode makes it so no issues if the p470 or DAQ is not connected
+SKIP_NORMALIZATION = True
 UNDO_NORMALIZATION = False  #This will make it so normalization registers are overwritten with default values
-SKIP_EEPROM_WRITE = False    #other various registers mapped to EEPROM can be skipped
+SKIP_EEPROM_TEST = True    #other various registers mapped to EEPROM can be skipped
                             #skipping eeprom write will skip both normalization and undo norm (i think)
 def average_samples(read_func, num_samples=10, delay=0.02):
     samples = []
@@ -68,7 +69,6 @@ def compute_linear_regression(x_vals, y_vals):
     intercept = (sum_y - slope * sum_x) / n
 
     return slope, intercept
-
 
 def float_to_modbus_registers(value):
     """
@@ -126,20 +126,25 @@ def run_test_sequence(serial_number, log_callback=None):
             log_callback(msg)
 
     log("==== TC Conditioner FCT Test Sequence Started ====")
-    log("=========================================")
+    log("====================================")
     log("Plan:")
     log("1) Connect instruments")
-    log("2) Write DUT serial number")
-    log("3) Normalize all channels")
-    log("4) Perform functional verification tests")
+    log("2) Check EEPROM")                  #also checks self test and LED registe
+    log("3) Cold Junction Test")
+    log("4) Normalization of All channels")
+    log("5) Verification Test of all channels")
+    log("6) LED Test")
+    log("7) Pass or Fail -- MAC ADDRESS")
+    log("=========================================")
 
-    log("1)\n")
+    log("\n Beginning Test Section 1) and connecting instruments \n")
 
     p470 = P470Interface()  # Uses P470_CONFIG['host/port']
     #p470 = None
     ch = 0
 
     if not DEV_MODE:
+
         if p470.connect():  # This is your "successful connection" check
             log(f"P470 connected—Configuring ch{ch} for {P470_OUTPUT_MV_TEST['expected_mv']} mV test...")
             if (p470.set_channel_type_mv(ch) and
@@ -174,7 +179,6 @@ def run_test_sequence(serial_number, log_callback=None):
     else:
         log("DEV_MODE active -- Skipping P470 section")
 
-    log("\n 2) \n")
     log("DAQ connecting/reading...")
 
     daq_measured_mv = None
@@ -239,71 +243,30 @@ def run_test_sequence(serial_number, log_callback=None):
 
     DUT_CHANNEL = 0
 
-    log("\n 4) \n")
+    log("=========================================")
+    log("\n Beginning Test Section 2) and connecting DUT \n")
+
+
+
     if dut.connect():
         log("SUCCESS! DUT connected-configuring for test...")
+        eeprom_data = dut.check_eeprom(log)
 
-        # ---- READ EEPROM REGISTERS (RAW) ----
-        log("\nReading EEPROM registers (raw)...")
+        log_step(
+            event="MEASURE",
+            step="EEPROM_CHECK",
+            measured=f"{eeprom_data['self_test']} (0x{eeprom_data['self_test']:04X})",
+            expected="0xFFFF",
+            result="PASS" if eeprom_data["self_test_pass"] else "FAIL",
+            message=(
+                f"MAC={eeprom_data['mac']} | "
+                f"IP={eeprom_data['ip']} | "
+                f"Date={eeprom_data['date']} | "
+                f"BoardRev=0x{eeprom_data['board_rev']:04X}"
+            )
+        )
 
-        eeprom_addresses = [
-            600,        # Board Rev
-            603, 604, 605,   # MAC Address
-            606, 607,        # IP Address
-            612,        # Self Test Count
-            624, 625    # Normalization Date
-        ]
-
-        # ---- DECODE EEPROM DATA ----
-        board_rev = dut.read_register(600)
-
-        mac_regs = [dut.read_register(603),
-                    dut.read_register(604),
-                    dut.read_register(605)]
-
-        ip_regs = [dut.read_register(606),
-                   dut.read_register(607)]
-
-        self_test = dut.read_register(612)
-
-        date_reg = dut.read_register(624)
-        year_reg = dut.read_register(625)
-
-        #read & decode LED register
-        led_reg = dut.read_register(599)                                                                                        #LED
-
-        # ---- Decode MAC ----
-        mac_bytes = []
-        for reg in mac_regs:
-            mac_bytes.append((reg >> 8) & 0xFF)
-            mac_bytes.append(reg & 0xFF)
-        mac_str = ":".join(f"{b:02X}" for b in mac_bytes)
-
-        # ---- Decode IP ----
-        ip_bytes = []
-        for reg in ip_regs:
-            ip_bytes.append((reg >> 8) & 0xFF)
-            ip_bytes.append(reg & 0xFF)
-        ip_str = ".".join(str(b) for b in ip_bytes)
-
-        # ---- Decode Date ----
-        day = (date_reg >> 8) & 0xFF
-        month = date_reg & 0xFF
-
-        # Swap bytes for year
-        year = ((year_reg & 0xFF) << 8) | ((year_reg >> 8) & 0xFF)
-
-        # ---- Display ----
-        log("\n===== EEPROM DATA (DECODED) =====")
-        log(f"Board Rev        : 0x{board_rev:04X}")
-        log(f"MAC Address      : {mac_str}")
-        log(f"IP Address       : {ip_str}")
-        log(f"Self Test Count  : {self_test}")
-        log(f"Normalization Date: {month:02}/{day:02}/{year}")
-        log("=================================")
-        log(f"LED Conrol Register 599 is: {led_reg}")                                                                                        #LED
-
-        if not SKIP_EEPROM_WRITE:
+        if not SKIP_EEPROM_TEST:
             # ---- WRITE + VERIFY EEPROM BLOCK ----
             log("\nWriting EEPROM fields (Board Rev, MAC, IP, Date)...")
 
@@ -315,9 +278,9 @@ def run_test_sequence(serial_number, log_callback=None):
             mac_to_write = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55]  # 00:11:22:33:44:55
             ip_to_write = [192, 168, 100, 30]  # 192.168.100.50
 
-            day = 25
-            month = 12
-            year = 2025
+            #day = 25
+            #month = 12
+            #year = 2025
 
             # ---------------------------
             # PACK DATA INTO REGISTERS
@@ -337,8 +300,8 @@ def run_test_sequence(serial_number, log_callback=None):
             ]
 
             # Date
-            date_reg_to_write = (day << 8) | month
-            year_reg_to_write = ((year & 0xFF) << 8) | ((year >> 8) & 0xFF)
+            #date_reg_to_write = (day << 8) | month
+            #year_reg_to_write = ((year & 0xFF) << 8) | ((year >> 8) & 0xFF)
 
             # ---------------------------
             # WRITE TO DUT
@@ -355,8 +318,8 @@ def run_test_sequence(serial_number, log_callback=None):
             time.sleep(0.1)
 
             # Date MUST be written together (firmware requirement)
-            write_ok &= dut.write_registers(624, [date_reg_to_write, year_reg_to_write], chunk_size=2)
-            time.sleep(0.1)
+            #write_ok &= dut.write_registers(624, [date_reg_to_write, year_reg_to_write], chunk_size=2)
+            #time.sleep(0.1)
             # ---------------------------
             # READ BACK
             # ---------------------------
@@ -369,8 +332,8 @@ def run_test_sequence(serial_number, log_callback=None):
             ip_regs_rb = [dut.read_register(606),
                           dut.read_register(607)]
 
-            date_reg_rb = dut.read_register(624)
-            year_reg_rb = dut.read_register(625)
+            #date_reg_rb = dut.read_register(624)
+            #year_reg_rb = dut.read_register(625)
             time.sleep(0.2)
             led_rb = dut.read_register(599)                                                                             #LED
             # ---------------------------
@@ -396,12 +359,12 @@ def run_test_sequence(serial_number, log_callback=None):
             ip_str_expected = ".".join(str(b) for b in ip_to_write)
 
             # Date
-            day_rb = (date_reg_rb >> 8) & 0xFF
-            month_rb = date_reg_rb & 0xFF
-            year_rb = ((year_reg_rb & 0xFF) << 8) | ((year_reg_rb >> 8) & 0xFF)
+            #day_rb = (date_reg_rb >> 8) & 0xFF
+            #month_rb = date_reg_rb & 0xFF
+            #year_rb = ((year_reg_rb & 0xFF) << 8) | ((year_reg_rb >> 8) & 0xFF)
 
-            date_str_rb = f"{month_rb:02}/{day_rb:02}/{year_rb}"
-            date_str_expected = f"{month:02}/{day:02}/{year}"
+            #date_str_rb = f"{month_rb:02}/{day_rb:02}/{year_rb}"
+            #date_str_expected = f"{month:02}/{day:02}/{year}"
 
             # ---------------------------
             # VERIFY
@@ -411,7 +374,7 @@ def run_test_sequence(serial_number, log_callback=None):
             overall_pass &= (board_rev_rb == board_rev_to_write)
             overall_pass &= (mac_str_rb == mac_str_expected)
             overall_pass &= (ip_str_rb == ip_str_expected)
-            overall_pass &= (date_str_rb == date_str_expected)
+            #overall_pass &= (date_str_rb == date_str_expected)
 
             result = "PASS" if overall_pass else "FAIL"
 
@@ -423,7 +386,7 @@ def run_test_sequence(serial_number, log_callback=None):
                 f"Board Rev : 0x{board_rev_rb:04X} (expected 0x{board_rev_to_write:04X})\n"
                 f"MAC       : {mac_str_rb} (expected {mac_str_expected})\n"
                 f"IP        : {ip_str_rb} (expected {ip_str_expected})\n"
-                f"Date      : {date_str_rb} (expected {date_str_expected})\n"
+                
                 f"RESULT    : {result}\n"
                 f"LED Control Register 599 is: {led_rb}\n"                                                                   #LED
                 "=================================\n"
@@ -441,9 +404,29 @@ def run_test_sequence(serial_number, log_callback=None):
         register_values = []
         expected_register_map = {}
 
-        if not SKIP_NORMALIZATION:
+        log("=========================================")
+        log("Beginning Test Section 3)\n"
+            "Checking Cold Junction")
 
-            log("Beginning normalization sweep...")
+        cj_reading = dut.check_coldjunction()
+
+        log(f"the cj reading was read to be {cj_reading}")
+        log_step(
+            event="MEASURE",
+            step="ColdJunction_CHECK",
+            measured=f"{cj_reading[0]})",
+            expected="15-35",
+            result=f"{cj_reading[1]}",
+            message=(
+                f"Cold Junction was read to be {cj_reading[0]}, which is a {cj_reading[1]}"
+            )
+        )
+
+
+        if not SKIP_NORMALIZATION:
+            log("=========================================")
+            log("Beginning Test Section 4)\n"
+                "tarting normalization sweep...")
 
             for ch in range(8):
                 log(f"\n===============================")
@@ -665,6 +648,30 @@ def run_test_sequence(serial_number, log_callback=None):
 
             if verification_pass:
                 log("\nALL normalization registers verified successfully!")
+                log("\nWriting Normalization Date to EEPROM.")
+
+                now = datetime.now()
+                day = now.day
+                month = now.month
+                year = now.year
+
+                date_reg_to_write = (day << 8) | month
+                year_reg_to_write = ((year & 0xFF) << 8) | ((year >> 8) & 0xFF)
+                dut.write_registers(624, [date_reg_to_write, year_reg_to_write], chunk_size=2)
+
+                #verify normalization date:
+
+                date_reg_rb = dut.read_register(624)
+                year_reg_rb = dut.read_register(625)
+
+                day_rb = (date_reg_rb >> 8) & 0xFF
+                month_rb = date_reg_rb & 0xFF
+                year_rb = ((year_reg_rb & 0xFF) << 8) | ((year_reg_rb >> 8) & 0xFF)
+
+                date_str_rb = f"{month_rb:02}/{day_rb:02}/{year_rb}"
+                date_str_expected = f"{month:02}/{day:02}/{year}"
+
+                log(f"Date      : {date_str_rb} (expected {date_str_expected})")
 
                 log_step(
                     event="WRITE",
@@ -717,7 +724,9 @@ def run_test_sequence(serial_number, log_callback=None):
     # 30 mV VERIFICATION TEST (ALL CHANNELS)
     # =========================================================
     if not DEV_MODE:
-        log("\nStarting 30 mV verification across all channels...")
+        log("=========================================")
+        log("Beginning Test Section 5)")
+        log("\nStarting 30 mV verification across all channels...still has additional verification voltages active!!")
 
         #VERIFY_MV = 30.0
         verification_list = [-20.0, 30.0, 60.0]
@@ -801,7 +810,9 @@ def run_test_sequence(serial_number, log_callback=None):
 
     time.sleep(0.3)
 
-    log("\n ======== Test Sequence Complete ======== ")
+    log("\n ============================================ ")
+    log("\n Beginning Test Section 6")
+    log("\n Starting LED Test")
 
     log_step(  # NEW: final summary row
         event="INFO",
