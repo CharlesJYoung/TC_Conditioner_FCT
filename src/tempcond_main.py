@@ -27,16 +27,103 @@ from tests.definitions import (
     P470_OUTPUT_MV_TEST,
     DUT_INPUT_MV_TEST
 )
+import csv
+from pathlib import Path
+
 NORMALIZATION_POINTS_MV = [-10, 10, 30, 50, 70]
 
 
 # src/tempcond_main.py
-DEV_MODE = False             #Dev mode makes it so no issues if the p470 or DAQ is not connected
-SKIP_NORMALIZATION = False
+DEV_MODE = True             #Dev mode makes it so no issues if the p470 or DAQ is not connected
+SKIP_NORMALIZATION = True
 UNDO_NORMALIZATION = False  #This will make it so normalization registers are overwritten with default values
 SKIP_EEPROM_TEST = True    #other various registers mapped to EEPROM can be skipped
                            #This is a developement test intended to be permanently skipped for production
                             #skipping eeprom write will skip both normalization and undo norm (i think)
+
+
+MAC_TRACKER_PATH = Path("src/utils/MACtracker.csv")
+AVAILABLE_MACS_PATH = Path("src/utils/availableMACs.csv")
+
+
+def get_mac_from_tracker(serial_number):
+    """
+    Check if serial already has a MAC assigned.
+
+    Returns:
+        mac (str) if found
+        None if not found
+
+    this makes a dictionary out of mactracker file looking like {"serial": "...", "mac":"...", "timestamp":"..."}
+    if there is any serial value that matches the input of the function within the file, then the mac that comes immediately after it.
+    """
+    print(f"Looking for the following serian number: '{serial_number}")
+    if not MAC_TRACKER_PATH.exists():
+        print(f"MAC_Tracker.csv NOT FOUND")
+        return None
+
+    with open(MAC_TRACKER_PATH, mode="r", newline="") as file:
+        reader = csv.DictReader(file)
+
+        for row in reader:
+            print(f"row read: {row}")
+            if row["serial"].strip() == serial_number.strip():
+                print("MATCH FOUND")
+                return row["mac"]
+    print("No match found in tracker")
+    return None
+
+def get_next_available_mac():
+    """
+    Get the next available MAC from availableMACs.csv
+    and remove it from the file.
+
+    Returns:
+        mac (str) if available
+        None if file empty
+    """
+
+    if not AVAILABLE_MACS_PATH.exists():
+        print("availableMACs.csv NOT FOUND")
+        return None
+
+    # Read all MACs
+    with open(AVAILABLE_MACS_PATH, mode="r", newline="") as file:
+        lines = file.readlines()
+
+    if len(lines) <= 1:
+        print("No MAC addresses available")
+        return None
+
+    # First line is header
+    header = lines[0]
+    first_mac_line = lines[1].strip()
+
+    print(f"Next available MAC: {first_mac_line}")
+
+    # Remove the used MAC (keep header + remaining lines)
+    remaining_lines = [header] + lines[2:]
+
+    # Write back updated file
+    with open(AVAILABLE_MACS_PATH, mode="w", newline="") as file:
+        file.writelines(remaining_lines)
+
+    return first_mac_line
+
+def append_to_mactracker(serial_number, mac_address):
+    """
+    Append a new serial ↔ MAC mapping to MACtracker.csv
+    """
+
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    row = f"{serial_number},{mac_address},{timestamp}\n"
+
+    with open(MAC_TRACKER_PATH, mode="a", newline="") as file:
+        file.write(row)
+
+    print(f"Logged to MACtracker: {serial_number} → {mac_address}")
+
 def average_samples(read_func, num_samples=10, delay=0.02):
     samples = []
 
@@ -93,6 +180,15 @@ def run_test_sequence(serial_number, log_callback=None):
     """
 
     test_logger = TestLogger(serial_number)
+
+    #test area for mac addr stuff
+    #test_mac = get_mac_from_tracker(serial_number)
+    #print(f"Tracker lookup result: {test_mac}")
+
+    #test_mac = get_next_available_mac()
+    #print(f"Pulled MAC: {test_mac}")
+    #append_to_mactracker("TEST_SN", "00:11:22:33:44:AA")
+    #end of test area
 
     if UNDO_NORMALIZATION and not SKIP_NORMALIZATION:
         log("WARNING: UNDO_NORMALIZATION overrides computed normalization")
@@ -251,6 +347,15 @@ def run_test_sequence(serial_number, log_callback=None):
 
     if dut.connect():
         log("SUCCESS! DUT connected-configuring for test...")
+
+        #more mac addr test real estate#########################################################################################
+        #test_mac = "00:11:22:33:44:AA"
+
+        #result = dut.write_mac(test_mac)
+
+        #print(f"MAC write result: {result}")
+
+        #end of test area
         eeprom_data = dut.check_eeprom(log)
 
         log_step(
@@ -849,7 +954,45 @@ def run_test_sequence(serial_number, log_callback=None):
                     result=result,
                     message=f"Channel {ch}"
                 )
+    # =========================
+    # MAC ADDRESS MANAGEMENT
+    # =========================
 
+    log("\n--- MAC ADDRESS MANAGEMENT ---")
+    if overall_result == "PASS":
+        existing_mac = get_mac_from_tracker(serial_number)
+        if existing_mac is None:
+            log("No MAC found for this serial — assigning new one")
+            next_mac = get_next_available_mac()
+            if next_mac is None:
+                log("ERROR: No MAC addresses available!")
+            else:
+                write_success = dut.write_mac(next_mac)
+                if write_success:
+                    append_to_mactracker(serial_number, next_mac)
+                else:
+                    log("MAC write failed — NOT logging")
+        else:
+            log(f"Serial already has MAC: {existing_mac}")
+            # Read current DUT MAC
+            result = dut.client.read_holding_registers(address=603, count=3)
+            if not result.isError():
+                regs = result.registers
+                mac_bytes = []
+                for reg in regs:
+                    mac_bytes.append((reg >> 8) & 0xFF)
+                    mac_bytes.append(reg & 0xFF)
+                dut_mac = ":".join(f"{b:02X}" for b in mac_bytes)
+                log(f"DUT MAC currently: {dut_mac}")
+                if dut_mac == "00:00:00:00:00:00":
+                    log("DUT has default MAC — restoring from tracker")
+                    dut.write_mac(existing_mac)
+                else:
+                    log("DUT MAC already set — no action needed")
+            else:
+                log("Failed to read DUT MAC")
+    else:
+        log("Test FAILED — skipping MAC assignment")
     # Ensure DUT connection is closed before GUI LED test
     try:
         dut.disconnect()

@@ -353,6 +353,79 @@ class DUT:
 
         return avg_uv
 
+    def write_mac(self, mac_string: str) -> bool:
+        """
+        Write MAC address to DUT and verify.
+
+        Args:
+            mac_string (str): format "00:11:22:33:44:55"
+
+        Returns:
+            bool: True if write + verify successful
+        """
+
+        if not self.connected:
+            raise RuntimeError("DUT not connected")
+
+        try:
+            # ---- Convert string to bytes ----
+            mac_bytes = [int(b, 16) for b in mac_string.split(":")]
+
+            # ---- Pack into registers----
+            mac_regs_to_write = [
+                (mac_bytes[0] << 8) | mac_bytes[1],
+                (mac_bytes[2] << 8) | mac_bytes[3],
+                (mac_bytes[4] << 8) | mac_bytes[5],
+            ]
+
+            print(f"Writing MAC: {mac_string}")
+            print(f"Registers: {mac_regs_to_write}")
+
+            # ---- WRITE ALL REGISTERS AT ONCE (REQUIRED BY DUT) ----
+            print("Writing MAC registers in one transaction...")
+
+            success = self.write_registers(603, mac_regs_to_write, chunk_size=3)
+
+            if not success:
+                print("WARNING: Bulk write reported failure — will verify anyway")
+
+            if not success:
+                print("WARNING: One or more writes reported failure — continuing to verification")
+
+            # ---- READ BACK (READ ALL AT ONCE — IMPORTANT) ----
+            time.sleep(0.6)
+
+            result = self.client.read_holding_registers(address=603, count=3)
+
+            if result.isError():
+                print("Failed to read back MAC registers")
+                return False
+
+            mac_regs_rb = result.registers
+
+            # ---- Decode readback ----
+            mac_bytes_rb = []
+            for reg in mac_regs_rb:
+                mac_bytes_rb.append((reg >> 8) & 0xFF)
+                mac_bytes_rb.append(reg & 0xFF)
+
+            mac_str_rb = ":".join(f"{b:02X}" for b in mac_bytes_rb)
+
+            print(f"Readback MAC: {mac_str_rb}")
+
+            # ---- VERIFY ----
+            if mac_str_rb.upper() != mac_string.upper():
+                print("MAC verification FAILED")
+                return False
+
+            print("MAC write + verification SUCCESS")
+            return True
+
+        except Exception as e:
+            print(f"Error in write_mac: {e}")
+            return False
+
+
     def check_eeprom(self, log):
         log("\nReading EEPROM registers (raw)...")
 
