@@ -34,8 +34,8 @@ NORMALIZATION_POINTS_MV = [-10, 10, 30, 50, 70]
 
 
 # src/tempcond_main.py
-DEV_MODE = True             #Dev mode makes it so no issues if the p470 or DAQ is not connected
-SKIP_NORMALIZATION = True
+DEV_MODE = False             #Dev mode makes it so no issues if the p470 or DAQ is not connected
+SKIP_NORMALIZATION = False
 UNDO_NORMALIZATION = False  #This will make it so normalization registers are overwritten with default values
 SKIP_EEPROM_TEST = True    #other various registers mapped to EEPROM can be skipped
                            #This is a developement test intended to be permanently skipped for production
@@ -651,7 +651,7 @@ def run_test_sequence(serial_number, log_callback=None):
 
                 # ---- Compute regression for THIS channel ----
                 gain, offset = compute_linear_regression(dut_mv_points, actual_mv_points)
-                all_coefficients.append((gain, offset))
+                all_coefficients[ch] = (gain, offset)
 
                 log(f"Channel {ch} Gain  : {gain:.8f}")
                 log(f"Channel {ch} Offset: {offset:.6f} mV")

@@ -27,7 +27,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QIcon
 from src.tempcond_main import (run_test_sequence, DUT)
 
-skipLED_Test = True
+skipLED_Test = False
 
 # Hard-coded plugin path (your working fix - keep it)
 os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = (
