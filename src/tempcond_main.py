@@ -124,7 +124,7 @@ def append_to_mactracker(serial_number, mac_address):
 
     print(f"Logged to MACtracker: {serial_number} → {mac_address}")
 
-def average_samples(read_func, num_samples=10, delay=0.02):
+def average_samples(read_func, num_samples=5, delay=0.02):
     samples = []
 
     for _ in range(num_samples):
@@ -289,7 +289,7 @@ def run_test_sequence(serial_number, log_callback=None):
         daq = connect_daq()
         if daq:
             clear_errors(daq)
-            measured_v = read_voltage_avg(daq, num_samples=10)
+            measured_v = read_voltage_avg(daq, num_samples=5)
             if measured_v is not None:
                 daq_measured_mv = measured_v * 1000
 
@@ -606,7 +606,7 @@ def run_test_sequence(serial_number, log_callback=None):
                     # DAQ measurement (ground truth)
                     daq = connect_daq()
                     if daq:
-                        measured_v = read_voltage_avg(daq, num_samples=10)
+                        measured_v = read_voltage_avg(daq, num_samples=5)
                         if measured_v is not None:
                             actual_mv = measured_v * 1000
                         else:
@@ -625,7 +625,7 @@ def run_test_sequence(serial_number, log_callback=None):
 
                     # Read DUT
                     time.sleep(0.5)         #modbus catchup
-                    dut_reported_uv = dut.read_input_voltage_avg(ch, num_samples=10)
+                    dut_reported_uv = dut.read_input_voltage_avg(ch, num_samples=5)
 
                     if dut_reported_uv is None:
                         log("DUT read failed during normalization")
@@ -850,7 +850,7 @@ def run_test_sequence(serial_number, log_callback=None):
         #DUT_CHANNEL = 0
         p470.UNroute_to_test_output()
         time.sleep(5)
-        dut_reported_uv = dut.read_input_voltage_avg(DUT_CHANNEL, num_samples=10)  # NEW: value reported internally by DUT
+        dut_reported_uv = dut.read_input_voltage_avg(DUT_CHANNEL, num_samples=5)  # NEW: value reported internally by DUT
         if dut_reported_uv is not None:
             dut_reported_mv = dut_reported_uv / 1000  # NEW: DUT-reported voltage in mV
 
@@ -901,7 +901,7 @@ def run_test_sequence(serial_number, log_callback=None):
                 if not DEV_MODE:
                     daq = connect_daq()
                     if daq:
-                        measured_v = read_voltage_avg(daq, num_samples=10)
+                        measured_v = read_voltage_avg(daq, num_samples=5)
                         if measured_v is not None:
                             actual_mv = measured_v * 1000
                         else:
@@ -921,7 +921,7 @@ def run_test_sequence(serial_number, log_callback=None):
                 time.sleep(2.0)
 
                 # Read DUT
-                dut_reported_uv = dut.read_input_voltage_avg(ch, num_samples=10)
+                dut_reported_uv = dut.read_input_voltage_avg(ch, num_samples=5)
                 if dut_reported_uv is None:
                     log(f"DUT read failed on channel {ch}")
                     continue
