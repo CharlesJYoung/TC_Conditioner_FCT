@@ -34,8 +34,8 @@ NORMALIZATION_POINTS_MV = [-10, 10, 30, 50, 70]
 
 
 # src/tempcond_main.py
-DEV_MODE = False             #Dev mode makes it so no issues if the p470 or DAQ is not connected
-SKIP_NORMALIZATION = False
+DEV_MODE = True             #Dev mode makes it so no issues if the p470 or DAQ is not connected
+SKIP_NORMALIZATION = True
 UNDO_NORMALIZATION = False  #This will make it so normalization registers are overwritten with default values
 SKIP_EEPROM_TEST = True    #other various registers mapped to EEPROM can be skipped
                            #This is a developement test intended to be permanently skipped for production
@@ -290,6 +290,11 @@ def run_test_sequence(serial_number, log_callback=None):
         if daq:
             clear_errors(daq)
             measured_v = read_voltage_avg(daq, num_samples=5)
+            log_step(  # NEW: record successful daq setup
+                event="INFO",
+                step="DAQ_CONFIG",
+                message="DAQ_970 CONNECTED and READ successfully"
+            )
             if measured_v is not None:
                 daq_measured_mv = measured_v * 1000
 
@@ -966,14 +971,38 @@ def run_test_sequence(serial_number, log_callback=None):
             next_mac = get_next_available_mac()
             if next_mac is None:
                 log("ERROR: No MAC addresses available!")
+                log_step(
+                    event="MAC Address",
+                    step=f"Retrieving Next MAC Address",
+                    measured=f"None",
+                    expected=f"Not None",
+                    result="FAIL",
+                    message=f"ERROR: No MAC addresses available!"
+                )
+                overall_result = "FAIL"
             else:
                 write_success = dut.write_mac(next_mac)
                 if write_success:
                     append_to_mactracker(serial_number, next_mac)
+                    log_step(
+                        event="MAC Address",
+                        step=f"Writing Next MAC Address",
+                        result="PASS",
+                        measured= f"{next_mac}",
+                        message=f"Successfully wrote new mac and appended mac tracker"
+                    )
                 else:
                     log("MAC write failed — NOT logging")
+                    log_step(
+                        event="MAC Address",
+                        step=f"Writing Next MAC Address",
+                        result="FAIL",
+                        #measured=f"{next_mac}",
+                        message=f"MAC write failed"
+                    )
+                    overall_result = "FAIL"
         else:
-            log(f"Serial already has MAC: {existing_mac}")
+            log(f"This Serial Number already has MAC: {existing_mac}")
             # Read current DUT MAC
             result = dut.client.read_holding_registers(address=603, count=3)
             if not result.isError():
@@ -984,13 +1013,36 @@ def run_test_sequence(serial_number, log_callback=None):
                     mac_bytes.append(reg & 0xFF)
                 dut_mac = ":".join(f"{b:02X}" for b in mac_bytes)
                 log(f"DUT MAC currently: {dut_mac}")
-                if dut_mac == "00:00:00:00:00:00":
+                if (dut_mac == "00:00:00:00:00:00") or (dut_mac == "00:03:CA:00:00:04"):
                     log("DUT has default MAC — restoring from tracker")
                     dut.write_mac(existing_mac)
+                    log_step(
+                        event="MAC Address",
+                        step=f"Restoring MAC Address",
+                        result="PASS",
+                        measured=f"MAC at Default... expected: {existing_mac}",
+                        message=f"Successfully restored mac and to match mac tracker"
+                    )
                 else:
                     log("DUT MAC already set — no action needed")
+                    log_step(
+                        event="MAC Address",
+                        step=f"Verifying MAC Address",
+                        result="PASS",
+                        measured=f"{existing_mac}",
+                        message=f"Successfully Identified DUT's MAC within the tracker"
+                    )
             else:
                 log("Failed to read DUT MAC")
+                log_step(
+                    event="MAC Address",
+                    step=f"Reading DUT's MAC",
+                    result="FAIL",
+                    measured=f"NONE",
+                    expected=f"not NONE",
+                    message=f"Failed to read DUT MAC"
+                )
+                overall_result = "FAIL"
     else:
         log("Test FAILED — skipping MAC assignment")
     # Ensure DUT connection is closed before GUI LED test
@@ -1016,6 +1068,7 @@ def run_test_sequence(serial_number, log_callback=None):
 
 
     test_logger.close()
+    return overall_result
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import QIcon
 from src.tempcond_main import (run_test_sequence, DUT)
+from src.logfile.setup import TestLogger
 
 skipLED_Test = False
 
@@ -36,7 +37,8 @@ os.environ["QT_QPA_PLATFORM_PLUGIN_PATH"] = (
 )
 
 class Worker(QThread):
-    log_signal = Signal(str, str)  # Signal: (message, color) for GUI-safe logging
+    log_signal = Signal(str, str)   # Signal: (message, color) for GUI-safe logging
+    result_signal = Signal(str)
 
     def __init__(self, serial, parent=None):
         super().__init__(parent)                    #first attempt to pass parent to QThread base class and fix type error
@@ -48,10 +50,16 @@ class Worker(QThread):
             self.log_signal.emit(message, "black")  # Default color; enhance later
 
         self.log_signal.emit(f"Beginning test on SN {self.serial}...", "darkgreen")
-        run_test_sequence(self.serial, log_callback=callback)
+        result = run_test_sequence(self.serial, log_callback=callback)
+        self.final_result = result
         self.log_signal.emit("Test Sequence Complete", "darkblue")
 
+        self.result_signal.emit(self.final_result)
+
 class MainWindow(QMainWindow):
+    def store_test_result(self, result):
+        self.test_result = result
+
     def __init__(self):
         super().__init__()
         self.setWindowTitle("FCT Test Suite")
@@ -243,17 +251,28 @@ class MainWindow(QMainWindow):
             self.status_label.setStyleSheet("font-size: 22px; font-weight: bold; color: red;")
             QMessageBox.warning(self, "Invalid Serial", "Format must be 12345678_A")
 
-    #
+        self.worker.result_signal.connect(self.store_test_result)
 
     def on_test_finished(self, start_btn):
-        """
-        Called once when test thread fully completes.
-        """
         start_btn.setEnabled(True)
 
-        # Run LED test exactly once
+        # Run LED test
+        led_result = "PASS"
         if not skipLED_Test:
-            self.run_led_test()
+            led_result = self.run_led_test()
+
+        # Combine results
+        final_result = "PASS"
+        if self.test_result != "PASS" or led_result != "PASS":
+            final_result = "FAIL"
+
+        # Display prominently
+        if final_result == "PASS":
+            QMessageBox.information(self, "FINAL RESULT", "PASS")
+            self.log_message("FINAL RESULT: PASS", "green")
+        else:
+            QMessageBox.critical(self, "FINAL RESULT", "FAIL")
+            self.log_message("FINAL RESULT: FAIL", "red")
 
     def log_message(self, message, color="black"):
         """Append a colored message to the progress log and auto-scroll"""
@@ -269,7 +288,7 @@ class MainWindow(QMainWindow):
         """
         Operator-driven LED verification test.
         """
-
+        led_overall_result = "PASS"
         # ---- Initial instruction prompt ----
         reply = QMessageBox.information(
             self,
@@ -282,6 +301,7 @@ class MainWindow(QMainWindow):
 
         # ---- Connect to DUT ----
         dut = DUT()
+        test_logger = TestLogger(self.serial_input.text().strip().upper())
         if not dut.connect():
             QMessageBox.critical(self, "Error", "Failed to connect to DUT for LED test.")
             return
@@ -313,17 +333,30 @@ class MainWindow(QMainWindow):
 
             if reply == QMessageBox.Yes:
                 self.log_message(f"LED {color}: PASS", "green")
+                result = "PASS"
             else:
                 self.log_message(f"LED {color}: FAIL", "red")
+                result = "FAIL"
+                led_overall_result = "FAIL"
+
+            test_logger.log(
+                event="MEASURE",
+                step="LED_TEST",
+                measured=color,
+                result=result,
+                message=f"Operator verified LED color {color}"
+            )
 
         # ---- Done ----
         dut.disconnect()
-
+        test_logger.close()
         QMessageBox.information(
             self,
             "LED Test Complete",
             "LED test complete."
         )
+
+        return led_overall_result
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
