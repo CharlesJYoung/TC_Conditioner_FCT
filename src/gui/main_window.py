@@ -3,6 +3,7 @@
 import os
 import sys
 import re
+import time
 from PySide6.QtWidgets import (
     QApplication,
     QMainWindow,
@@ -233,6 +234,8 @@ class MainWindow(QMainWindow):
             self.status_label.setStyleSheet("font-size:22px; color: green; font-weight: bold;")
             QMessageBox.information(self, "Success", f"Serial accepted:\n{serial}")
 
+            self.test_start_time = time.time()    #Starts Test timer
+
             self.progress_log.clear()  # Clear old log
 
             # Disable Start button to prevent re-clicks
@@ -265,6 +268,25 @@ class MainWindow(QMainWindow):
         final_result = "PASS"
         if self.test_result != "PASS" or led_result != "PASS":
             final_result = "FAIL"
+
+        #End test timer
+        end_time = time.time()
+        elapsed_time = end_time - self.test_start_time
+        self.log_message(f"TOTAL TEST TIME: {elapsed_time:.2f} seconds", "blue")
+
+        logger = TestLogger(self.serial_input.text().strip().upper())
+
+        logger.log(
+            event="INFO",
+            step="TEST END & TIME",
+            measured=f"{elapsed_time:.2f}",
+            units="sec",
+            result=final_result,
+            message=f"Full test duration including LED test. Final Test Result was {final_result}"
+        )
+
+
+        logger.close()
 
         # Display prominently
         if final_result == "PASS":

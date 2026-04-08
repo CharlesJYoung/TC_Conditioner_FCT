@@ -255,6 +255,72 @@ class DUT:
             print(f"Error reading register {address}: {e}")
             return None
 
+    def debug_connect_sense(self, duration_sec=30, interval=0.5):
+        """
+        Continuously read all connect sense discrete inputs for debugging.
+
+        Args:
+            duration_sec (int): How long to run the debug (seconds)
+            interval (float): Time between reads (seconds)
+        """
+
+        if not self.connected:
+            raise RuntimeError("DUT not connected")
+
+        print("\n=== CONNECT SENSE DEBUG START ===")
+
+        start_time = time.time()
+
+        while (time.time() - start_time) < duration_sec:
+            states = []
+
+            for ch in range(8):
+                try:
+                    result = self.client.read_discrete_inputs(address=ch, count=1)
+
+                    if result.isError():
+                        states.append("ERR")
+                    else:
+                        states.append(int(result.bits[0]))
+
+                except Exception:
+                    states.append("EXC")
+
+            print(f"CH0-7: {states}")
+
+            time.sleep(interval)
+
+        print("=== CONNECT SENSE DEBUG END ===\n")
+
+    def check_connect_sense(self, ch):
+        """
+        Returns True if connected, False if disconnected.
+        """
+
+        if not self.connected:
+            raise RuntimeError("DUT not connected")
+
+        try:
+            result = self.client.read_discrete_inputs(address=ch, count=1)
+
+            if result.isError():
+                print(f"Failed reading connect sense for ch{ch}")
+                return None
+
+            return bool(result.bits[0])
+
+        except Exception as e:
+            print(f"Error reading connect sense ch{ch}: {e}")
+            return None
+
+    def check_DISconnect_sense(self,ch):
+        result = self.client.read_discrete_inputs(address=ch, count=1)
+
+        if result.isError():
+            return None
+
+        return not bool(result.bits[0])
+
     def check_coldjunction(self):
 
         start_register = 130

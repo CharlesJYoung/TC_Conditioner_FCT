@@ -34,13 +34,14 @@ NORMALIZATION_POINTS_MV = [-10, 10, 30, 50, 70]
 
 
 # src/tempcond_main.py
-DEV_MODE = True             #Dev mode makes it so no issues if the p470 or DAQ is not connected
-SKIP_NORMALIZATION = True
+DEV_MODE = False             #Dev mode makes it so no issues if the p470 or DAQ is not connected
+SKIP_NORMALIZATION = False
 UNDO_NORMALIZATION = False  #This will make it so normalization registers are overwritten with default values
 SKIP_EEPROM_TEST = True    #other various registers mapped to EEPROM can be skipped
                            #This is a developement test intended to be permanently skipped for production
                             #skipping eeprom write will skip both normalization and undo norm (i think)
-
+skip_connectSenseTest = False
+skip_connectSenseDebug = True
 
 MAC_TRACKER_PATH = Path("src/utils/MACtracker.csv")
 AVAILABLE_MACS_PATH = Path("src/utils/availableMACs.csv")
@@ -353,6 +354,10 @@ def run_test_sequence(serial_number, log_callback=None):
     if dut.connect():
         log("SUCCESS! DUT connected-configuring for test...")
 
+        # DEBUG: Connect sense live monitoring
+        if not skip_connectSenseDebug:
+            dut.debug_connect_sense(duration_sec=90, interval=0.5)
+
         #more mac addr test real estate#########################################################################################
         #test_mac = "00:11:22:33:44:AA"
 
@@ -532,6 +537,39 @@ def run_test_sequence(serial_number, log_callback=None):
                 f"Cold Junction was read to be {cj_reading[0]}, which is a {cj_reading[1]}"
             )
         )
+        if not skip_connectSenseTest:
+
+            log(f"checking the connect sense now...")
+
+            time.sleep(2)
+
+            ch_list = [0,1,2,3,4,5,6,7]
+            for ch in ch_list:
+                p470.set_channel_value(ch,80)
+                #p470.route_to_test_output(ch)
+                time.sleep(5)
+                if dut.check_connect_sense(ch):
+                    log(f"Ch{ch} is showing as connected which is a PASS")
+                    log_step(
+                        event="MEASURE",
+                        step=f"Connect Sense Check for Ch{ch}",
+                        measured=f"Connected",
+                        expected="Connected",
+                        result=f"PASS",
+                    )
+                else:
+                    log(f"Ch{ch} is showing as {dut.check_connect_sense(ch)} which is a FAIL")
+                    log_step(
+                        event="MEASURE",
+                        step=f"Connect Sense Check for Ch{ch}",
+                        measured=f"Disconnected",
+                        expected="Connected",
+                        result=f"FAIL",
+                    )
+
+                    overall_result = "FAIL"
+
+            time.sleep(5)
 
 
         if not SKIP_NORMALIZATION:
@@ -1058,12 +1096,7 @@ def run_test_sequence(serial_number, log_callback=None):
     log("\n Beginning Test Section 6")
     log("\n Starting LED Test")
 
-    log_step(  # NEW: final summary row
-        event="INFO",
-        step="TEST_END",
-        result=overall_result,
-        message="Test sequence complete"
-    )
+
 
 
 
