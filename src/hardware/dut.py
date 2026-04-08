@@ -388,6 +388,26 @@ class DUT:
 
         return True
 
+    def read_registers(self, start_address: int, count: int):
+        """
+        Read multiple holding registers in one transaction.
+        """
+        if not self.connected:
+            raise RuntimeError("DUT not connected")
+
+        try:
+            result = self.client.read_holding_registers(address=start_address, count=count)
+
+            if result.isError():
+                print(f"Failed reading registers {start_address}–{start_address + count - 1}")
+                return None
+
+            return result.registers
+
+        except Exception as e:
+            print(f"Error reading registers {start_address}–{start_address + count - 1}: {e}")
+            return None
+
     def read_input_voltage_avg(self, ch: int, num_samples=10, delay=0.02):
         """
         Take multiple DUT voltage readings and return the average.

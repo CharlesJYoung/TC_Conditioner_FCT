@@ -646,6 +646,42 @@ def run_test_sequence(serial_number, log_callback=None):
                     offset_lower
                 ])
 
+            log(f"attempting to undo normalization by writing {register_values}")
+            time.sleep(3)
+            dut.write_registers(632, register_values, chunk_size=32)
+
+            log("Verifying undo normalization write (bulk read)...")
+
+            read_values = dut.read_registers(632, 32)
+
+            verification_pass = True
+
+            if read_values is None:
+                log("ERROR: Failed to read back normalization registers")
+                verification_pass = False
+            else:
+                for i, (expected, actual) in enumerate(zip(register_values, read_values)):
+                    addr = 632 + i
+
+                    if actual != expected:
+                        verification_pass = False
+                        log(f"MISMATCH @ {addr}: expected {expected}, got {actual}")
+                    else:
+                        log(f"OK @ {addr}: {actual}")
+
+            # ---- Log to CSV ----
+            log_step(
+                event="WRITE",
+                step="UNDO_NORMALIZATION_VERIFY",
+                result="PASS" if verification_pass else "FAIL",
+                message="Bulk read verification of normalization registers"
+            )
+
+            if verification_pass:
+                log("UNDO normalization verification PASSED")
+            else:
+                log("UNDO normalization verification FAILED")
+
             log("Starting Normalization sweep...")
 
             for ch in range(8):
