@@ -228,7 +228,7 @@ def run_test_sequence(serial_number, log_callback=None):
     log("Plan:")
     log("1) Connect instruments")
     log("2) Check EEPROM")                  #also checks self test and LED registe
-    log("3) Cold Junction Test")
+    log("3) Cold Junction & Disconnect Sense")
     log("4) Normalization of All channels")
     log("5) Verification Test of all channels")
     log("6) LED Test")
@@ -540,14 +540,13 @@ def run_test_sequence(serial_number, log_callback=None):
         if not skip_connectSenseTest:
 
             log(f"checking the connect sense now...")
-
-            time.sleep(2)
-
             ch_list = [0,1,2,3,4,5,6,7]
+            p470.set_channel_value("01234567",30)
+            time.sleep(1)
             for ch in ch_list:
-                p470.set_channel_value(ch,80)
+                #p470.set_channel_value(ch,10)
                 #p470.route_to_test_output(ch)
-                time.sleep(5)
+                #time.sleep(5)
                 if dut.check_connect_sense(ch):
                     log(f"Ch{ch} is showing as connected which is a PASS")
                     log_step(
@@ -569,8 +568,33 @@ def run_test_sequence(serial_number, log_callback=None):
 
                     overall_result = "FAIL"
 
-            time.sleep(5)
-
+            #time.sleep(5)
+            log(f"checking the disconnect sense now...")
+            p470.set_channel_value("01234567", 80)
+            time.sleep(1)
+            for ch in ch_list:
+                #p470.set_channel_value(ch,80)
+                #p470.route_to_test_output(ch)
+                #time.sleep(5)
+                if not dut.check_connect_sense(ch):
+                    log(f"Ch{ch} is showing as DISconnected which is a PASS")
+                    log_step(
+                        event="MEASURE",
+                        step=f"Connect Sense Check for Ch{ch}",
+                        measured=f"DISConnected",
+                        expected="DISConnected",
+                        result=f"PASS",
+                    )
+                else:
+                    log(f"Ch{ch} is showing as {dut.check_connect_sense(ch)} which is a FAIL")
+                    log_step(
+                        event="MEASURE",
+                        step=f"DISConnect Sense Check for Ch{ch}",
+                        measured=f"Connected",
+                        expected="Disconnected",
+                        result=f"FAIL",
+                    )
+                    overall_result = "FAIL"
 
         if not SKIP_NORMALIZATION:
             log("=========================================")

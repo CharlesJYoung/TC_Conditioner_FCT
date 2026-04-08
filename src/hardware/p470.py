@@ -46,11 +46,11 @@ class P470Interface:
         logger.error(f"FAILED: Type reply '{reply.strip()}' != OK")
         return False
 
-    def set_channel_value(self, ch: int, mv: float) -> bool:
+    def set_channel_value(self, ch, mv: float) -> bool:
         """VALUE <ch> <mv> (p.23: Set mV). Returns True if 'OK'."""
-        if not 0 <= ch <= 7:
-            logger.error("Invalid channel (0-7)")
-            return False
+        #if not 0 <= ch <= 7 or ch == "01234567":
+         #   logger.error("Invalid channel (0-7)")
+          #  return False
         cmd = f"VALUE {ch} {mv:.3f}\r\n"
         reply = self._send_raw(cmd)
         if reply.strip() == "OK":
@@ -61,7 +61,7 @@ class P470Interface:
 
     def route_to_test_output(self, ch: int) -> bool:
         """RELAYS k8 k<n> to route ch to D9 pins 6/7 via BIST bus (p.26, order per example K8 K5). Returns True if 'OK'."""
-        if not 0 <= ch <= 7:
+        if not (0 <= ch <= 7):
             logger.error("Invalid channel (0-7)")
             return False
         k_ch = ch #-1  # k1 for ch2
